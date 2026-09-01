@@ -1,0 +1,103 @@
+{
+  "name": "tunnel-client",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/tunnel-client/src",
+  "projectType": "application",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/esbuild:esbuild",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "platform": "node",
+        "outputPath": "dist/apps/tunnel-client",
+        "format": ["cjs"],
+        "bundle": true,
+        "thirdParty": true,
+        "main": "apps/tunnel-client/src/main.ts",
+        "tsConfig": "apps/tunnel-client/tsconfig.app.json",
+        "assets": ["apps/tunnel-client/src/assets"],
+        "generatePackageJson": false,
+        "esbuildOptions": {
+          "sourcemap": true,
+          "outExtension": {
+            ".js": ".js"
+          }
+        }
+      },
+      "configurations": {
+        "development": {},
+        "production": {
+          "esbuildOptions": {
+            "sourcemap": false,
+            "outExtension": {
+              ".js": ".js"
+            }
+          }
+        }
+      }
+    },
+    "serve": {
+      "continuous": true,
+      "executor": "@nx/js:node",
+      "defaultConfiguration": "development",
+      "dependsOn": ["build"],
+      "options": {
+        "buildTarget": "tunnel-client:build",
+        "runBuildTargetDependencies": false
+      },
+      "configurations": {
+        "development": {
+          "buildTarget": "tunnel-client:build:development"
+        },
+        "production": {
+          "buildTarget": "tunnel-client:build:production"
+        }
+      }
+    },
+    "test": {
+      "options": {
+        "passWithNoTests": true
+      }
+    },
+    "container:local": {
+      "executor": "@nx-tools/nx-container:build",
+      "dependsOn": ["build"],
+      "options": {
+        "engine": "docker",
+        "file": "{workspaceRoot}/node-bundle.Dockerfile",
+        "build-args": ["APP_NAME=tunnel-client"],
+        "metadata": {
+          "images": ["eversitd"],
+          "load": "true",
+          "tags": ["latest"]
+        }
+      }
+    },
+    "container": {
+      "executor": "@nx-tools/nx-container:build",
+      "dependsOn": ["build"],
+      "options": {
+        "engine": "docker",
+        "file": "{workspaceRoot}/node-bundle.Dockerfile",
+        "build-args": ["APP_NAME=tunnel-client", "GIT_HASH=${GITHUB_SHA}"],
+        "platforms": ["linux/amd64", "linux/arm64"],
+        "metadata": {
+          "images": ["${EVERSIT_TUNNEL_CLIENT}", "docker.io/eversit/eversitd"],
+          "tags": [
+            "latest",
+            "type=schedule",
+            "type=ref,event=branch",
+            "type=ref,event=tag",
+            "type=ref,event=pr",
+            "type=semver,pattern={{version}}",
+            "type=semver,pattern={{major}}",
+            "type=semver,pattern={{major}}.{{minor}}",
+            "type=sha,prefix=sha-"
+          ]
+        }
+      }
+    }
+  }
+}
