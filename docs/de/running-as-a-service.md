@@ -25,7 +25,6 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=TUNNEL_TOKEN=dein-token
-Environment=TUNNEL_SERVER_URL=wss://tunnel.eversit.de
 ExecStart=/usr/bin/node /pfad/zu/main.js
 Restart=always
 RestartSec=3
@@ -64,9 +63,7 @@ laufen zu lassen - [NSSM](https://nssm.cc/) (Non-Sucking Service Manager)
 
 ```powershell
 nssm install EversitTunnel "C:\Program Files\nodejs\node.exe" "C:\pfad\zu\main.js"
-nssm set EversitTunnel AppEnvironmentExtra `
-  TUNNEL_TOKEN=dein-token `
-  TUNNEL_SERVER_URL=wss://tunnel.eversit.de
+nssm set EversitTunnel AppEnvironmentExtra TUNNEL_TOKEN=dein-token
 nssm start EversitTunnel
 ```
 
@@ -90,8 +87,6 @@ Lege `~/Library/LaunchAgents/de.eversit.tunnel.plist` an:
   <dict>
     <key>TUNNEL_TOKEN</key>
     <string>dein-token</string>
-    <key>TUNNEL_SERVER_URL</key>
-    <string>wss://tunnel.eversit.de</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -114,7 +109,7 @@ kein separates Download-Paket gibt, holst du sie dir aus dem offiziellen
 Image:
 
 ```bash
-docker create --name tunnel-client-extract eversit/tunnel-client
+docker create --name tunnel-client-extract eversit/eversitd
 docker cp tunnel-client-extract:/app/main.js ./main.js
 docker rm tunnel-client-extract
 ```

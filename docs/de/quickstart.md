@@ -13,16 +13,15 @@
 
    ```bash
    docker run -d --restart unless-stopped \
-     --name eversit-tunnel \
+     --name eversitd \
      -e TUNNEL_TOKEN=dein-token \
-     -e TUNNEL_SERVER_URL=wss://tunnel.eversit.de \
-     eversit/tunnel-client
+     eversit/eversitd
    ```
 
 4. Logs prüfen:
 
    ```bash
-   docker logs -f eversit-tunnel
+   docker logs -f eversitd
    ```
 
    Bei erfolgreicher Verbindung siehst du `[tunnel-client] connected`.

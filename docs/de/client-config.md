@@ -3,29 +3,29 @@
 Der tunnel-client selbst hat kaum etwas zu konfigurieren - **wo** er
 hinleitet (welche Subdomain zu welcher Zieladresse) ist reine
 Server-Konfiguration, die du im Dashboard pro Route einstellst (siehe
-[Schnellstart](/tunnel/quickstart)). Der Client braucht nur zwei
-Umgebungsvariablen, um sich überhaupt zu verbinden:
+[Schnellstart](/tunnel/quickstart)). Der Client braucht genau **eine**
+Angabe, um sich zu verbinden:
 
-| Variable            | Pflicht | Standard                   | Bedeutung                                                                  |
-| ------------------- | ------- | -------------------------- | -------------------------------------------------------------------------- |
-| `TUNNEL_TOKEN`      | ja      | -                          | Verbindungstoken aus dem Dashboard. Identifiziert deine Tunnel-Verbindung. |
-| `TUNNEL_SERVER_URL` | nein    | `wss://tunnel.example.com` | Adresse des Tunnel-Servers. Für Eversit: `wss://tunnel.eversit.de`.        |
+| Variable       | Pflicht | Bedeutung                                                                  |
+| -------------- | ------- | -------------------------------------------------------------------------- |
+| `TUNNEL_TOKEN` | ja      | Verbindungstoken aus dem Dashboard. Identifiziert deine Tunnel-Verbindung. |
 
-::: warning
-Der Standardwert für `TUNNEL_SERVER_URL` ist nur ein Platzhalter für lokale
-Entwicklung - setze ihn für den produktiven Betrieb immer explizit auf
-`wss://tunnel.eversit.de`. Der Docker-Befehl aus dem Dashboard tut das
-bereits automatisch.
+::: tip
+Die Adresse des Tunnel-Servers ist ins Image eingebaut - der Client holt sie
+sich (zusammen mit einem frischen mTLS-Client-Zertifikat) beim Start selbst
+über den Token. Es gibt bewusst keine `TUNNEL_SERVER_URL`-Variable mehr;
+ältere Anleitungen mit dieser Variable sind veraltet.
 :::
+
+Alternativ als Argument: `docker run ... eversit/eversitd --token dein-token`.
 
 ## Mit Docker
 
 ```bash
 docker run -d --restart unless-stopped \
-  --name eversit-tunnel \
+  --name eversitd \
   -e TUNNEL_TOKEN=dein-token \
-  -e TUNNEL_SERVER_URL=wss://tunnel.eversit.de \
-  eversit/tunnel-client
+  eversit/eversitd
 ```
 
 Ein Container reicht für beliebig viele Routen - neue Subdomains fügst du im
@@ -62,11 +62,10 @@ im Dashboard ein:
       ports:
         - '3000:3000'
     tunnel-client:
-      image: eversit/tunnel-client
+      image: eversit/eversitd
       restart: unless-stopped
       environment:
         TUNNEL_TOKEN: dein-token
-        TUNNEL_SERVER_URL: wss://tunnel.eversit.de
   ```
 
   Im Dashboard trägst du dann `http://app:3000` als Ziel für die Route ein.
@@ -81,13 +80,11 @@ als eigenständiges Node.js-Programm - siehe
 [Als Dienst betreiben](/tunnel/running-as-a-service) für systemd/NSSM/launchd.
 
 ```bash
-TUNNEL_TOKEN=dein-token \
-TUNNEL_SERVER_URL=wss://tunnel.eversit.de \
-node main.js
+TUNNEL_TOKEN=dein-token node main.js
 ```
 
 (`main.js` ist die einzelne, abhängigkeitsfreie Datei, die im
-`eversit/tunnel-client`-Image unter `/app/main.js` liegt - du kannst sie
+`eversit/eversitd`-Image unter `/app/main.js` liegt - du kannst sie
 z. B. mit `docker cp` aus dem Image extrahieren, statt Docker im Dauerbetrieb
 zu nutzen. Siehe
 [main.js aus dem Docker-Image extrahieren](/tunnel/running-as-a-service#main-js-aus-dem-docker-image-extrahieren).)
