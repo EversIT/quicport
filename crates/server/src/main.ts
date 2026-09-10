@@ -197,6 +197,15 @@ function bumpMetric(tunnelId: string, field: 'requestsTotal' | 'errorsTotal') {
   tunnelMetrics.set(tunnelId, current);
 }
 
+// Bytes proxied (both directions) since the last successful metrics push -
+// billed by usage, so pushed as a DELTA and only cleared once the backend
+// has it (a restart loses at most one push interval, not the whole total).
+const tunnelBytes = new Map<string, number>();
+
+function bumpBytes(tunnelId: string, n: number) {
+  if (n > 0) tunnelBytes.set(tunnelId, (tunnelBytes.get(tunnelId) ?? 0) + n);
+}
+
 interface LogEntry {
   time: string;
   type: 'http' | 'tcp-open' | 'tcp-close';
@@ -337,17 +346,36 @@ async function pushMetrics(tunnelId: string) {
   const connections = connectionsByTunnel.get(tunnelId);
   const connectedReplicas = connections?.size ?? 0;
   const replicas = connections ? [...connections].map((c) => c.replica) : [];
+  const bytesDelta = tunnelBytes.get(tunnelId) ?? 0;
   try {
-    await fetch(`${BACKEND_URL}/api/v1/tunnels/internal/metrics`, {
+    const res = await fetch(`${BACKEND_URL}/api/v1/tunnels/internal/metrics`, {
       method: 'POST',
       headers: internalHeaders(),
       body: JSON.stringify({
         tunnelId,
         connectedReplicas,
         replicas,
+        bytesDelta,
         ...counters,
       }),
     });
+    // Clear only what we just reported; anything counted since stays.
+    tunnelBytes.set(tunnelId, (tunnelBytes.get(tunnelId) ?? 0) - bytesDelta);
+
+    // Prepaid delinquency - the backend has suspended this tunnel; close
+    // every live connection so nothing more is proxied until it's restored.
+    const body = (await res.json().catch(() => null)) as {
+      suspended?: boolean;
+    } | null;
+    if (body?.suspended) {
+      const conns = connectionsByTunnel.get(tunnelId);
+      if (conns?.size) {
+        console.log(
+          `[tunnel-server] tunnel ${tunnelId} suspended (billing) - dropping ${conns.size} connection(s)`,
+        );
+        for (const c of [...conns]) c.socket.close(4003, 'account suspended');
+      }
+    }
   } catch (err) {
     console.error(
       `[tunnel-server] failed to push metrics for tunnel ${tunnelId}: ${err}`,
@@ -559,6 +587,7 @@ async function handleHttpRequest(
     sendError(res, 413, 'Request body too large');
     return;
   }
+  bumpBytes(connection.tunnelId, body.length);
 
   const path = req.url ?? '/';
   const method = req.method ?? 'GET';
@@ -591,12 +620,12 @@ async function handleHttpRequest(
 
   try {
     const response = await responsePromise;
+    const responseBody = response.bodyBase64
+      ? Buffer.from(response.bodyBase64, 'base64')
+      : undefined;
     res.writeHead(response.status, response.headers);
-    res.end(
-      response.bodyBase64
-        ? Buffer.from(response.bodyBase64, 'base64')
-        : undefined,
-    );
+    res.end(responseBody);
+    bumpBytes(connection.tunnelId, responseBody?.length ?? 0);
     bumpMetric(connection.tunnelId, 'requestsTotal');
     appendLog(connection.tunnelId, {
       time: new Date().toISOString(),
@@ -665,6 +694,7 @@ function ensureTcpListener(remotePort: number) {
     });
 
     socket.on('data', (data: Buffer) => {
+      bumpBytes(connection.tunnelId, data.length);
       send(connection, {
         type: 'tcp-data',
         id,
@@ -855,7 +885,9 @@ async function handleRegistration(
       // Bytes produced by the local service, to be written to the
       // matching public-facing socket.
       const publicSocket = connection.tcpSockets.get(parsed.id);
-      publicSocket?.write(Buffer.from(parsed.dataBase64, 'base64'));
+      const outBuf = Buffer.from(parsed.dataBase64, 'base64');
+      bumpBytes(connection.tunnelId, outBuf.length);
+      publicSocket?.write(outBuf);
     } else if (parsed.type === 'tcp-close') {
       const publicSocket = connection.tcpSockets.get(parsed.id);
       if (publicSocket) {
