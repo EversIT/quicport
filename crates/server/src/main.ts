@@ -57,6 +57,11 @@ const RATE_LIMIT_PER_MINUTE = parseInt(
   10,
 );
 const METRICS_PUSH_INTERVAL_MS = 30_000;
+// Routes are otherwise only ever loaded once, at connect time (see
+// handleRegistration) - without this, a route added/changed/removed
+// through the dashboard while a client is already connected never takes
+// effect until that client happens to reconnect. See refreshRoutes below.
+const ROUTE_REFRESH_INTERVAL_MS = 15_000;
 // Faster than the metrics push - the live-log tab should feel live.
 const LOGS_PUSH_INTERVAL_MS = 3_000;
 
@@ -412,6 +417,111 @@ setInterval(() => {
     void pushLogs(tunnelId, entries);
   }
 }, LOGS_PUSH_INTERVAL_MS).unref();
+
+async function fetchRoutesForTunnel(
+  tunnelId: string,
+): Promise<ValidateTokenRoute[] | undefined> {
+  try {
+    const response = await fetch(
+      `${BACKEND_URL}/api/v1/tunnels/${tunnelId}/routes/current`,
+      { headers: internalHeaders() },
+    );
+    if (!response.ok) return undefined;
+    const data = (await response.json()) as { routes?: ValidateTokenRoute[] };
+    return data.routes;
+  } catch (err) {
+    console.error(
+      `[tunnel-server] failed to refresh routes for tunnel ${tunnelId}: ${err}`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * Reconciles one already-connected client's routes against the latest DB
+ * state (see ROUTE_REFRESH_INTERVAL_MS), so a route added/changed/removed
+ * through the dashboard takes effect without the client reconnecting.
+ * Diffs against what's currently registered rather than clearing and
+ * re-adding everything, so an unrelated route's in-flight requests/open TCP
+ * streams aren't disrupted by every refresh tick.
+ */
+function applyRoutes(
+  connection: ClientConnection,
+  routes: ValidateTokenRoute[],
+) {
+  const httpRoutes = routes.filter(
+    (
+      route,
+    ): route is ValidateTokenRoute & { protocol: 'HTTP'; hostname: string } =>
+      route.protocol === 'HTTP' && !!route.hostname,
+  );
+  const tcpRoutes = routes.filter(
+    (
+      route,
+    ): route is ValidateTokenRoute & { protocol: 'TCP'; remotePort: number } =>
+      route.protocol === 'TCP' && route.remotePort != null,
+  );
+
+  const nextHostnames = new Set(httpRoutes.map((r) => r.hostname));
+  for (const hostname of [...connection.routes.keys()]) {
+    if (!nextHostnames.has(hostname)) {
+      connections.remove(hostname, connection);
+      connection.routes.delete(hostname);
+    }
+  }
+  for (const route of httpRoutes) {
+    if (!connection.routes.has(route.hostname)) {
+      connections.add(route.hostname, connection);
+    }
+    connection.routes.set(route.hostname, {
+      protocol: 'HTTP',
+      hostname: route.hostname,
+      localTarget: route.localTarget,
+      ingressRules: route.ingressRules,
+      settings: route.settings,
+    });
+  }
+
+  const nextPorts = new Set(tcpRoutes.map((r) => r.remotePort));
+  for (const port of [...connection.tcpRoutes.keys()]) {
+    if (!nextPorts.has(port)) {
+      tcpPortOwners.remove(port, connection);
+      if (tcpPortOwners.count(port) === 0) {
+        tcpListeners.get(port)?.close();
+        tcpListeners.delete(port);
+      }
+      connection.tcpRoutes.delete(port);
+    }
+  }
+  for (const route of tcpRoutes) {
+    if (connection.tcpRoutes.has(route.remotePort)) {
+      connection.tcpRoutes.set(route.remotePort, {
+        protocol: 'TCP',
+        remotePort: route.remotePort,
+        localTarget: route.localTarget,
+      });
+    } else {
+      registerTcpRoute(connection, {
+        protocol: 'TCP',
+        remotePort: route.remotePort,
+        localTarget: route.localTarget,
+      });
+    }
+  }
+}
+
+setInterval(() => {
+  // One fetch per tunnelId, applied to every replica connection sharing it
+  // - all of a tunnel's connections serve the same route set, so refreshing
+  // it once per tick per tunnel avoids redundant duplicate requests.
+  for (const [tunnelId, conns] of connectionsByTunnel) {
+    void (async () => {
+      const routes = await fetchRoutesForTunnel(tunnelId);
+      if (!routes) return;
+      for (const connection of conns) applyRoutes(connection, routes);
+    })();
+  }
+}, ROUTE_REFRESH_INTERVAL_MS).unref();
 
 // Simple fixed-window per-IP rate limit on the public proxy path - not a
 // substitute for a real WAF/CDN in front, but stops a single client from
