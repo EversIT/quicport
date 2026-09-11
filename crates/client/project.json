@@ -83,6 +83,10 @@
         "file": "{workspaceRoot}/node-bundle.Dockerfile",
         "build-args": ["APP_NAME=tunnel-client", "GIT_HASH=${GITHUB_SHA}"],
         "platforms": ["linux/amd64", "linux/arm64"],
+        "cache-from": ["type=registry,ref=${EVERSIT_TUNNEL_CLIENT}:buildcache"],
+        "cache-to": [
+          "type=registry,ref=${EVERSIT_TUNNEL_CLIENT}:buildcache,mode=max"
+        ],
         "metadata": {
           "images": ["${EVERSIT_TUNNEL_CLIENT}", "docker.io/eversit/eversitd"],
           "tags": [
