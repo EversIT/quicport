@@ -815,7 +815,11 @@ async function handleRegistration(
       hostname: firstHeader(req, 'x-replica-hostname') ?? '-',
       platform: firstHeader(req, 'x-replica-platform') ?? '-',
       arch: firstHeader(req, 'x-replica-arch') ?? '-',
-      originIp: (req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, ''),
+      // Use clientIp(), not req.socket.remoteAddress directly - behind a
+      // proxy/LB (TRUST_PROXY=true) the raw socket only ever sees that
+      // proxy's own address (e.g. a cluster-internal CNI gateway IP like
+      // 10.42.x.x), not the tunnel-client's real origin.
+      originIp: clientIp(req).replace(/^::ffff:/, ''),
       connectedAt: new Date().toISOString(),
     },
     routes,
