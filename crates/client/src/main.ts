@@ -26,9 +26,9 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_KEEP_ALIVE_MSECS = 1_000;
 const DEFAULT_MAX_SOCKETS = 32;
 
-// Reads `--flag value` from argv - lets `docker run optischa/eversit-
-// tunnel-client --token xxx` work (Docker appends any trailing args to the
-// image's CMD), not just `-e TUNNEL_TOKEN=xxx`.
+// Reads `--flag value` from argv - lets `docker run eversit/eversitd
+// --token xxx` work (Docker appends any trailing args to the image's CMD),
+// not just `-e TUNNEL_TOKEN=xxx`.
 function argValue(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
   return index !== -1 ? process.argv[index + 1] : undefined;
