@@ -103,11 +103,18 @@ async function resolveConnectionInfo(token: string): Promise<ConnectionInfo> {
     );
     process.exit(1);
   }
+  // clientCert/clientKey/caCert arrive as plain PEM text, not base64 - see
+  // the tunnel-server /bootstrap handler, which JSON.stringifies them
+  // straight through from tunnels-service's TunnelCertService without any
+  // encoding step. decodePem() is only for the TLS_CA_PEM *settings* value
+  // below (admin-entered base64 in the dashboard) - applying it here too
+  // used to base64-decode already-plain PEM, corrupting it and making
+  // every connection fail with "PEM routines::no start line".
   return {
     serverUrl: data.serverUrl,
-    clientCert: decodePem(data.clientCert) as string,
-    clientKey: decodePem(data.clientKey) as string,
-    caCert: decodePem(data.caCert) as string,
+    clientCert: data.clientCert,
+    clientKey: data.clientKey,
+    caCert: data.caCert,
   };
 }
 
