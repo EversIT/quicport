@@ -591,6 +591,161 @@ function sendError(res: http.ServerResponse, status: number, message: string) {
   res.end(message);
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Cloudflare-style status page for the customer-facing proxy path (unknown
+ * host / tunnel-client not connected / origin didn't respond) - makes clear
+ * to the *visitor* which hop actually failed, since from their side a plain
+ * 502/504 reads as "the whole site is down" when it's usually just the
+ * machine behind the tunnel, not Eversit's own infrastructure. `steps`
+ * mirrors Cloudflare's "You -> Cloudflare -> origin" diagram; omit it for
+ * failures that aren't really a origin/tunnel-client problem (unknown
+ * host - there's no tunnel to diagnose here at all).
+ */
+function renderStatusPage(opts: {
+  status: number;
+  title: string;
+  description: string;
+  requestId: string;
+  steps?: { label: string; ok: boolean }[];
+  detail?: string;
+}): string {
+  const steps = opts.steps;
+  const stepsHtml = steps
+    ? `<div class="steps">${steps
+        .map(
+          (step, i) => `
+        ${i > 0 ? `<div class="line${steps[i - 1].ok && step.ok ? ' ok' : ''}"></div>` : ''}
+        <div class="step ${step.ok ? 'ok' : 'bad'}">
+          <div class="dot">${step.ok ? '&#10003;' : '&#10005;'}</div>
+          <div class="label">${escapeHtml(step.label)}</div>
+        </div>`,
+        )
+        .join('')}</div>`
+    : '';
+  const detailHtml = opts.detail
+    ? `<div class="detail">${escapeHtml(opts.detail)}</div>`
+    : '';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(opts.title)} - Eversit Tunnel</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --accent: oklch(62.04% .195 253.83);
+    --bg: #ffffff;
+    --fg: #0a0a0a;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --ok: #16a34a;
+    --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0a0a0a; --fg: #fafafa; --muted: #9ca3af; --border: #27272a; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 560px; width: 100%; text-align: center; }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: .08em;
+    color: var(--accent);
+    margin-bottom: 40px;
+    text-transform: uppercase;
+  }
+  .eyebrow {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  h1 { font-size: 26px; font-weight: 700; margin: 0 0 12px; line-height: 1.3; }
+  p.desc { color: var(--muted); font-size: 15px; line-height: 1.6; margin: 0 0 36px; }
+  .steps { display: flex; align-items: flex-start; justify-content: center; margin-bottom: 32px; }
+  .step { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 96px; }
+  .step .dot {
+    width: 36px; height: 36px; border-radius: 9999px;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid var(--border);
+    font-size: 15px;
+  }
+  .step.ok .dot { border-color: var(--ok); color: var(--ok); }
+  .step.bad .dot {
+    border-color: var(--bad);
+    color: var(--bad);
+    background: color-mix(in oklab, var(--bad) 12%, transparent);
+  }
+  .step .label { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .line { flex: 1 1 auto; height: 2px; background: var(--border); margin-top: 17px; }
+  .line.ok { background: var(--ok); }
+  .detail {
+    text-align: left;
+    background: color-mix(in oklab, var(--fg) 4%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 18px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    color: var(--muted);
+    word-break: break-word;
+    margin-bottom: 32px;
+  }
+  footer { font-size: 12px; color: var(--muted); }
+  footer a { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">Eversit Tunnel</div>
+    <div class="eyebrow">Error ${opts.status}</div>
+    <h1>${escapeHtml(opts.title)}</h1>
+    <p class="desc">${escapeHtml(opts.description)}</p>
+    ${stepsHtml}
+    ${detailHtml}
+    <footer>Request ID: ${escapeHtml(opts.requestId)} &middot; <a href="https://eversit.de">eversit.de</a></footer>
+  </div>
+</body>
+</html>`;
+}
+
+function sendStatusPage(
+  res: http.ServerResponse,
+  opts: Parameters<typeof renderStatusPage>[0],
+) {
+  res.writeHead(opts.status, {
+    'content-type': 'text/html; charset=utf-8',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(renderStatusPage(opts));
+}
+
 function send(connection: ClientConnection, message: TunnelMessage) {
   if (connection.socket.readyState !== WebSocket.OPEN) return;
   connection.socket.send(
@@ -666,7 +821,13 @@ async function handleHttpRequest(
 
   const hostname = hostnameFromHost(req.headers.host);
   if (!hostname) {
-    sendError(res, 404, 'Unknown tunnel host');
+    sendStatusPage(res, {
+      status: 404,
+      title: 'No tunnel configured for this address',
+      description:
+        "This hostname isn't set up as an Eversit Tunnel route. Double-check the domain in your dashboard, or that DNS has finished propagating.",
+      requestId: crypto.randomUUID(),
+    });
     return;
   }
 
@@ -686,7 +847,18 @@ async function handleHttpRequest(
   const connection = connections.pick(hostname);
   const route = connection?.routes.get(hostname);
   if (!connection || !route) {
-    sendError(res, 502, 'Tunnel is not connected');
+    sendStatusPage(res, {
+      status: 502,
+      title: 'Tunnel client is not connected',
+      description:
+        'Eversit Tunnel is routing correctly, but no tunnel-client is currently online for this address. The operator needs to start (or reconnect) their tunnel-client.',
+      requestId: crypto.randomUUID(),
+      steps: [
+        { label: 'You', ok: true },
+        { label: 'Eversit Tunnel', ok: true },
+        { label: 'Tunnel Client', ok: false },
+      ],
+    });
     return;
   }
 
@@ -746,7 +918,19 @@ async function handleHttpRequest(
       durationMs: Date.now() - startedAt,
     });
   } catch (err) {
-    sendError(res, 504, err instanceof Error ? err.message : 'Tunnel error');
+    sendStatusPage(res, {
+      status: 504,
+      title: 'The server behind this tunnel did not respond',
+      description:
+        "Eversit Tunnel delivered your request to the tunnel-client, but the local server it forwards to didn't answer in time (or refused the connection). This is almost always an issue with that origin server, not with Eversit Tunnel.",
+      requestId: id,
+      steps: [
+        { label: 'You', ok: true },
+        { label: 'Eversit Tunnel', ok: true },
+        { label: 'Origin Server', ok: false },
+      ],
+      detail: err instanceof Error ? err.message : 'Tunnel error',
+    });
     bumpMetric(connection.tunnelId, 'errorsTotal');
     appendLog(connection.tunnelId, {
       time: new Date().toISOString(),
