@@ -176,10 +176,8 @@ async fn handle_request(
 
     let tunnel_id = connection.tunnel_id.clone();
     let request_bytes = body.len() as u64;
-    eprintln!("[trace] handle_request: routed to tunnel {tunnel_id} host {hostname}, calling forward_over_quic");
     match forward_over_quic(&connection, &header, &body).await {
         Ok((status, response_headers, response_body)) => {
-            eprintln!("[trace] handle_request: forward_over_quic returned Ok, status {status}");
             state.metrics.bump_request(&tunnel_id, status >= 500);
             state
                 .metrics
@@ -252,13 +250,11 @@ async fn forward_over_quic(
     header: &RequestHeader,
     body: &Bytes,
 ) -> Result<(u16, BTreeMap<String, String>, Vec<u8>), String> {
-    eprintln!("[trace] forward_over_quic: entered, opening stream");
     let (mut send, mut recv) = connection
         .connection
         .open_bi()
         .await
         .map_err(|err| format!("failed to open a stream to the tunnel client: {err}"))?;
-    eprintln!("[trace] forward_over_quic: stream opened, writing request header");
 
     write_sealed_json_frame(
         &mut send,
@@ -267,22 +263,16 @@ async fn forward_over_quic(
     )
     .await
     .map_err(|err| err.to_string())?;
-    eprintln!(
-        "[trace] forward_over_quic: header written, writing {} body byte(s)",
-        body.len()
-    );
     for chunk in body.chunks(BODY_CHUNK_BYTES) {
         write_sealed_chunk(&mut send, &connection.key, chunk)
             .await
             .map_err(|err| err.to_string())?;
     }
     send.finish().ok();
-    eprintln!("[trace] forward_over_quic: request sent, awaiting response header");
 
     let response: ResponseOrError = read_sealed_json_frame(&mut recv, &connection.key)
         .await
         .map_err(|err| err.to_string())?;
-    eprintln!("[trace] forward_over_quic: response header received");
     let response_header = match response {
         ResponseOrError::Response(header) => header,
         ResponseOrError::Error(error) => return Err(error.message),
@@ -300,10 +290,6 @@ async fn forward_over_quic(
         }
         response_body.extend_from_slice(&chunk);
     }
-    eprintln!(
-        "[trace] forward_over_quic: response body complete, {total} byte(s), status {}",
-        response_header.status
-    );
 
     Ok((
         response_header.status,
@@ -316,6 +302,23 @@ fn build_response(status: u16, headers: BTreeMap<String, String>, body: Vec<u8>)
     let mut builder =
         Response::builder().status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY));
     for (key, value) in headers {
+        // Hop-by-hop headers (RFC 9110 §7.6.1) describe the origin's own
+        // connection to the tunnel-client, not this one to Caddy - relaying
+        // them verbatim previously corrupted the response entirely for any
+        // origin that used chunked transfer-encoding: the body here is
+        // already fully decoded into plain bytes (reqwest did that on the
+        // client side), so a forwarded `Transfer-Encoding: chunked` header
+        // told Caddy to parse a chunk-framed body that was never actually
+        // chunk-encoded, and a forwarded `Content-Length` could equally
+        // disagree with the real (rebuilt) body length - both desync
+        // Caddy's HTTP/1.1 parser, which it reports back as a bare `EOF`.
+        let lower = key.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "connection" | "transfer-encoding" | "content-length" | "keep-alive"
+        ) {
+            continue;
+        }
         if let (Ok(name), Ok(value)) = (
             HeaderName::from_bytes(key.as_bytes()),
             HeaderValue::from_str(&value),
@@ -395,6 +398,34 @@ fn too_many_requests_response() -> Response {
 mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn build_response_strips_hop_by_hop_headers_from_the_origin() {
+        let mut headers = BTreeMap::new();
+        headers.insert("transfer-encoding".to_string(), "chunked".to_string());
+        headers.insert("content-length".to_string(), "999".to_string());
+        headers.insert("connection".to_string(), "keep-alive".to_string());
+        headers.insert("content-type".to_string(), "text/plain".to_string());
+
+        let response = build_response(200, headers, b"hello".to_vec());
+
+        assert!(response.headers().get("transfer-encoding").is_none());
+        assert!(response.headers().get("connection").is_none());
+        assert_eq!(
+            response.headers().get("content-type").unwrap(),
+            "text/plain"
+        );
+        // axum/hyper compute the real Content-Length from the body itself -
+        // the origin's (possibly wrong, e.g. for a chunked response) value
+        // must not survive into the outgoing response.
+        assert_ne!(
+            response
+                .headers()
+                .get("content-length")
+                .map(|v| v.to_str().unwrap()),
+            Some("999")
+        );
+    }
 
     #[test]
     fn rate_limiter_allows_up_to_the_limit_then_blocks() {
