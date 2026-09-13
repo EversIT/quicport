@@ -1,6 +1,8 @@
 use async_trait::async_trait;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tunnel_protocol_rs::RouteConfig;
+
+use crate::metrics::Counters;
 
 pub enum ValidateOutcome {
     Valid {
@@ -34,6 +36,51 @@ struct ValidateTokenResponse {
     routes: Option<Vec<RouteConfig>>,
 }
 
+/// Informational replica metadata reported alongside metrics - mirrors the
+/// old `ClientConnection.replica` shape exactly (dashboard's Overview tab
+/// reads these fields), none of it trusted for anything security-relevant.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplicaInfo {
+    pub id: String,
+    pub hostname: String,
+    pub platform: String,
+    pub arch: String,
+    pub origin_ip: String,
+    pub connected_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushMetricsPayload<'a> {
+    tunnel_id: &'a str,
+    connected_replicas: usize,
+    replicas: &'a [ReplicaInfo],
+    bytes_delta: u64,
+    requests_total: u64,
+    errors_total: u64,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct PushMetricsResponse {
+    #[serde(default)]
+    suspended: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub timestamp: String,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushLogsPayload<'a> {
+    tunnel_id: &'a str,
+    entries: &'a [LogEntry],
+}
+
 impl BackendClient {
     pub fn new(backend_url: String, internal_secret: Option<String>) -> Self {
         Self {
@@ -41,6 +88,71 @@ impl BackendClient {
             backend_url,
             internal_secret,
         }
+    }
+
+    fn with_internal_auth(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.internal_secret {
+            Some(secret) => builder.header("x-tunnel-internal-secret", secret),
+            None => builder,
+        }
+    }
+
+    /// Ports `pushMetrics` - pushes accumulated request/error/byte counts
+    /// plus the currently-connected replica list for one tunnel, and
+    /// returns whether the backend says this tunnel is billing-suspended
+    /// (the caller is responsible for force-closing its connections when
+    /// this is `true`, mirroring the old close-with-code-4003 behavior).
+    /// Failures are swallowed (never suspend on a transient backend
+    /// outage) - the next interval tries again.
+    pub async fn push_metrics(
+        &self,
+        tunnel_id: &str,
+        replicas: &[ReplicaInfo],
+        bytes_delta: u64,
+        counters: Counters,
+    ) -> bool {
+        let payload = PushMetricsPayload {
+            tunnel_id,
+            connected_replicas: replicas.len(),
+            replicas,
+            bytes_delta,
+            requests_total: counters.requests_total,
+            errors_total: counters.errors_total,
+        };
+
+        let request = self.with_internal_auth(
+            self.http
+                .post(format!(
+                    "{}/api/v1/tunnels/internal/metrics",
+                    self.backend_url
+                ))
+                .json(&payload),
+        );
+
+        match request.send().await {
+            Ok(response) if response.status().is_success() => response
+                .json::<PushMetricsResponse>()
+                .await
+                .map(|body| body.suspended)
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// Ports `pushLogs` - best-effort, failures are swallowed (same
+    /// reasoning as `push_metrics`; logs are diagnostic, not
+    /// load-bearing).
+    pub async fn push_logs(&self, tunnel_id: &str, entries: &[LogEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        let payload = PushLogsPayload { tunnel_id, entries };
+        let request = self.with_internal_auth(
+            self.http
+                .post(format!("{}/api/v1/tunnels/internal/logs", self.backend_url))
+                .json(&payload),
+        );
+        let _ = request.send().await;
     }
 }
 

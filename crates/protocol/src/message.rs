@@ -64,6 +64,32 @@ pub struct HandshakeMessage {
     pub replica_arch: String,
 }
 
+/// The first frame on every stream the server opens toward the client -
+/// tags which of the two kinds of work this stream carries, since both
+/// arrive the same way (`connection.accept_bi()` on the client side) and
+/// need to be told apart before either header struct can be deserialized.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum StreamOpen {
+    #[serde(rename = "request")]
+    Request(Box<RequestHeader>),
+    #[serde(rename = "tcpOpen")]
+    TcpOpen(TcpOpen),
+}
+
+/// The first frame the client sends back on an HTTP-request stream, after
+/// forwarding to the local target - either the response it got back, or
+/// why it couldn't get one at all. Tagged for the same reason as
+/// `StreamOpen`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ResponseOrError {
+    #[serde(rename = "response")]
+    Response(ResponseHeader),
+    #[serde(rename = "error")]
+    Error(ErrorMessage),
+}
+
 /// One route as sent by the backend's `validateToken` response - either an
 /// HTTP route (`hostname` set) or a TCP route (`remote_port` set).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -204,6 +230,46 @@ mod tests {
         assert_round_trips(HandshakeError {
             message: "Invalid token".to_string(),
         });
+    }
+
+    #[test]
+    fn stream_open_distinguishes_request_from_tcp_open_on_the_wire() {
+        let request = StreamOpen::Request(Box::new(RequestHeader {
+            method: "GET".to_string(),
+            path: "/".to_string(),
+            headers: BTreeMap::new(),
+            local_target: "http://127.0.0.1:3000".to_string(),
+            settings: None,
+        }));
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"type\":\"request\""));
+        assert_round_trips(request);
+
+        let tcp_open = StreamOpen::TcpOpen(TcpOpen {
+            remote_port: 22022,
+            local_target: "127.0.0.1:22".to_string(),
+        });
+        let json = serde_json::to_string(&tcp_open).unwrap();
+        assert!(json.contains("\"type\":\"tcpOpen\""));
+        assert_round_trips(tcp_open);
+    }
+
+    #[test]
+    fn response_or_error_distinguishes_response_from_error_on_the_wire() {
+        let response = ResponseOrError::Response(ResponseHeader {
+            status: 200,
+            headers: BTreeMap::new(),
+        });
+        let json = serde_json::to_string(&response).unwrap();
+        assert!(json.contains("\"type\":\"response\""));
+        assert_round_trips(response);
+
+        let error = ResponseOrError::Error(ErrorMessage {
+            message: "Local service unreachable".to_string(),
+        });
+        let json = serde_json::to_string(&error).unwrap();
+        assert!(json.contains("\"type\":\"error\""));
+        assert_round_trips(error);
     }
 
     #[test]

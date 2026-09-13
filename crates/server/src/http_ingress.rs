@@ -1,0 +1,313 @@
+//! Ports `handleHttpRequest`/`resolveLocalTarget` from
+//! `apps/tunnel-server/src/main.ts`: the plain-HTTP public listener on
+//! `PORT` (unrelated to QUIC - Caddy still sits in front of this,
+//! terminating public TLS), which picks a connected replica for the
+//! request's Host header and forwards over a QUIC stream.
+//!
+//! Phase 2 simplification worth flagging: request/response bodies are
+//! still fully buffered in memory here (capped at `MAX_BODY_BYTES`, same
+//! as the old implementation) rather than streamed byte-for-byte through
+//! axum - true zero-buffering streaming end-to-end is a reasonable
+//! follow-up, not attempted in this pass to keep the request/response
+//! plumbing verifiable. What *did* change from the old wire protocol:
+//! bodies travel as raw sealed chunks (see `tunnel_protocol_rs::framing`),
+//! not base64-inflated JSON, and each request gets its own QUIC stream
+//! instead of being multiplexed by `id` over one shared connection.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::Router;
+use tunnel_protocol_rs::framing::{
+    read_sealed_chunk_or_eof, read_sealed_json_frame, write_sealed_chunk, write_sealed_json_frame,
+};
+use tunnel_protocol_rs::{
+    RequestHeader, ResponseOrError, StreamOpen, BODY_CHUNK_BYTES, MAX_BODY_BYTES,
+};
+
+use crate::registry::{ClientConnection, RoundRobinRegistry};
+
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Fixed-window per-IP rate limiter - direct port of the old `isRateLimited`
+/// (simpler than a sliding window/token bucket, same trade-off the TS
+/// version already accepted: a burst can happen right at a window
+/// boundary, judged not worth the extra complexity to avoid).
+pub struct RateLimiter {
+    limit_per_window: usize,
+    buckets: Mutex<std::collections::HashMap<std::net::IpAddr, (Instant, usize)>>,
+}
+
+impl RateLimiter {
+    pub fn new(limit_per_window: usize) -> Self {
+        Self {
+            limit_per_window,
+            buckets: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    pub fn check(&self, ip: std::net::IpAddr) -> bool {
+        let mut buckets = self.buckets.lock().unwrap();
+        let now = Instant::now();
+        let entry = buckets.entry(ip).or_insert((now, 0));
+        if now.duration_since(entry.0) > RATE_LIMIT_WINDOW {
+            *entry = (now, 0);
+        }
+        entry.1 += 1;
+        entry.1 <= self.limit_per_window
+    }
+}
+
+#[derive(Clone)]
+pub struct HttpIngressState {
+    pub connections: Arc<RoundRobinRegistry<String>>,
+    pub rate_limiter: Arc<RateLimiter>,
+    /// Mirrors `TRUST_PROXY` - only honor `X-Forwarded-For` when this
+    /// process is known to sit behind a trusted reverse proxy (Caddy),
+    /// otherwise a client could spoof it to dodge rate limiting.
+    pub trust_proxy: bool,
+    pub metrics: Arc<crate::metrics::MetricsStore>,
+}
+
+pub fn router(state: HttpIngressState) -> Router {
+    Router::new()
+        .fallback(any(handle_request))
+        .with_state(state)
+}
+
+fn client_ip(headers: &HeaderMap, connect_addr: SocketAddr, trust_proxy: bool) -> std::net::IpAddr {
+    if trust_proxy {
+        if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+            if let Some(first) = forwarded.split(',').next() {
+                if let Ok(ip) = first.trim().parse() {
+                    return ip;
+                }
+            }
+        }
+    }
+    connect_addr.ip()
+}
+
+async fn handle_request(
+    State(state): State<HttpIngressState>,
+    ConnectInfo(connect_addr): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let ip = client_ip(req.headers(), connect_addr, state.trust_proxy);
+    if !state.rate_limiter.check(ip) {
+        return too_many_requests_response();
+    }
+
+    let hostname = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_string();
+
+    let Some(connection) = state.connections.pick(&hostname) else {
+        return no_connection_response(&hostname);
+    };
+
+    let Some(route) = connection.http_routes.get(&hostname) else {
+        return no_connection_response(&hostname);
+    };
+
+    let method = req.method().to_string();
+    let path = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_string())
+        .unwrap_or_else(|| "/".to_string());
+    let mut headers = BTreeMap::new();
+    for (key, value) in req.headers() {
+        if key == axum::http::header::HOST {
+            continue;
+        }
+        if let Ok(value_str) = value.to_str() {
+            headers.insert(key.as_str().to_string(), value_str.to_string());
+        }
+    }
+
+    let body = match axum::body::to_bytes(req.into_body(), MAX_BODY_BYTES as usize).await {
+        Ok(body) => body,
+        Err(_) => return payload_too_large_response(),
+    };
+
+    let header = RequestHeader {
+        method,
+        path,
+        headers,
+        local_target: route.local_target.clone(),
+        settings: route.settings.clone(),
+    };
+
+    let tunnel_id = connection.tunnel_id.clone();
+    let request_bytes = body.len() as u64;
+    match forward_over_quic(&connection, &header, &body).await {
+        Ok((status, response_headers, response_body)) => {
+            state.metrics.bump_request(&tunnel_id, status >= 500);
+            state
+                .metrics
+                .bump_bytes(&tunnel_id, request_bytes + response_body.len() as u64);
+            build_response(status, response_headers, response_body)
+        }
+        Err(message) => {
+            state.metrics.bump_request(&tunnel_id, true);
+            state.metrics.bump_bytes(&tunnel_id, request_bytes);
+            bad_gateway_response(&message)
+        }
+    }
+}
+
+async fn forward_over_quic(
+    connection: &ClientConnection,
+    header: &RequestHeader,
+    body: &Bytes,
+) -> Result<(u16, BTreeMap<String, String>, Vec<u8>), String> {
+    let (mut send, mut recv) = connection
+        .connection
+        .open_bi()
+        .await
+        .map_err(|err| format!("failed to open a stream to the tunnel client: {err}"))?;
+
+    write_sealed_json_frame(
+        &mut send,
+        &connection.key,
+        &StreamOpen::Request(Box::new(header.clone())),
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    for chunk in body.chunks(BODY_CHUNK_BYTES) {
+        write_sealed_chunk(&mut send, &connection.key, chunk)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    send.finish().ok();
+
+    let response: ResponseOrError = read_sealed_json_frame(&mut recv, &connection.key)
+        .await
+        .map_err(|err| err.to_string())?;
+    let response_header = match response {
+        ResponseOrError::Response(header) => header,
+        ResponseOrError::Error(error) => return Err(error.message),
+    };
+
+    let mut response_body = Vec::new();
+    let mut total = 0usize;
+    while let Some(chunk) = read_sealed_chunk_or_eof(&mut recv, &connection.key)
+        .await
+        .map_err(|err| err.to_string())?
+    {
+        total += chunk.len();
+        if total as u64 > MAX_BODY_BYTES {
+            return Err("Local response body too large".to_string());
+        }
+        response_body.extend_from_slice(&chunk);
+    }
+
+    Ok((
+        response_header.status,
+        response_header.headers,
+        response_body,
+    ))
+}
+
+fn build_response(status: u16, headers: BTreeMap<String, String>, body: Vec<u8>) -> Response {
+    let mut builder =
+        Response::builder().status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY));
+    for (key, value) in headers {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(key.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            builder = builder.header(name, value);
+        }
+    }
+    builder
+        .body(Body::from(body))
+        .unwrap_or_else(|_| bad_gateway_response("failed to build response"))
+}
+
+// Minimal status pages - the old TS server renders branded Cloudflare-style
+// pages here; that's a follow-up visual-parity task (Phase 4/5), not
+// attempted in this pass so the forwarding logic itself stays the focus.
+fn no_connection_response(hostname: &str) -> Response {
+    (
+        StatusCode::BAD_GATEWAY,
+        format!("Tunnel client is not connected for {hostname}"),
+    )
+        .into_response()
+}
+
+fn bad_gateway_response(message: &str) -> Response {
+    (
+        StatusCode::BAD_GATEWAY,
+        format!("Local service unreachable: {message}"),
+    )
+        .into_response()
+}
+
+fn payload_too_large_response() -> Response {
+    (StatusCode::PAYLOAD_TOO_LARGE, "Request body too large").into_response()
+}
+
+fn too_many_requests_response() -> Response {
+    (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn rate_limiter_allows_up_to_the_limit_then_blocks() {
+        let limiter = RateLimiter::new(3);
+        let ip = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+        assert!(limiter.check(ip));
+        assert!(limiter.check(ip));
+        assert!(limiter.check(ip));
+        assert!(!limiter.check(ip));
+    }
+
+    #[test]
+    fn rate_limiter_tracks_ips_independently() {
+        let limiter = RateLimiter::new(1);
+        let a = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+        let b = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+        assert!(limiter.check(a));
+        assert!(limiter.check(b));
+        assert!(!limiter.check(a));
+        assert!(!limiter.check(b));
+    }
+
+    #[test]
+    fn client_ip_uses_socket_addr_when_not_trusting_proxy() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "9.9.9.9".parse().unwrap());
+        let addr: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+        assert_eq!(client_ip(&headers, addr, false), addr.ip());
+    }
+
+    #[test]
+    fn client_ip_uses_forwarded_header_when_trusting_proxy() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "9.9.9.9, 10.0.0.1".parse().unwrap());
+        let addr: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+        assert_eq!(
+            client_ip(&headers, addr, true),
+            IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))
+        );
+    }
+}

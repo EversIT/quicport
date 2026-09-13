@@ -73,14 +73,17 @@ pub enum HandshakeAcceptError {
 /// `Authorization: Bearer <token>` + `x-replica-*` headers, since a QUIC
 /// connection carries no HTTP headers at the transport level.
 ///
-/// Returns the accepted tunnel id/routes on success, so the caller can go
-/// on to register this connection - the connection itself is left open
-/// either way; on rejection the caller is responsible for closing it after
-/// this returns.
+/// Returns the accepted tunnel id/routes/replica-identifying handshake
+/// message on success, so the caller can go on to register this
+/// connection (and report its replica info alongside metrics, mirroring
+/// the old `ClientConnection.replica`) - the connection itself is left
+/// open either way; on rejection the caller is responsible for closing it
+/// after this returns.
 pub async fn accept_handshake(
     connection: &quinn::Connection,
     validator: &dyn TokenValidator,
-) -> Result<Result<(String, HandshakeAck), HandshakeError>, HandshakeAcceptError> {
+) -> Result<Result<(String, HandshakeAck, HandshakeMessage), HandshakeError>, HandshakeAcceptError>
+{
     let (mut send, mut recv) = connection
         .accept_bi()
         .await
@@ -96,7 +99,7 @@ pub async fn accept_handshake(
                 routes,
             };
             write_json_frame(&mut send, &HandshakeResult::Ack(ack.clone())).await?;
-            Ok((tunnel_id, ack))
+            Ok((tunnel_id, ack, handshake))
         }
         ValidateOutcome::Invalid => {
             let error = HandshakeError {

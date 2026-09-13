@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use tunnel_client_rs::{
-    connect_quic, log, perform_handshake, resolve_connection_info, Level, ReplicaInfo,
+    connect_quic, log, perform_handshake, resolve_connection_info, serve_connection, Level,
+    ReplicaInfo,
 };
 
 /// Reads `--flag value` from argv - lets `docker run eversit/eversitd
@@ -113,9 +114,10 @@ async fn run_connection(
         }
     }
 
-    // Phase 2+ wires HTTP/TCP forwarding onto this connection; for now just
-    // stay connected (proving the QUIC transport itself, incl. surviving a
-    // path/IP change, is Phase 1's actual goal).
-    connection.closed().await;
+    // The AEAD key is a pure function of the token (see
+    // `tunnel_protocol_rs::derive_tunnel_key`) - both sides derive it
+    // independently, no exchange happens over the wire.
+    let key = tunnel_client_rs::derive_tunnel_key(token);
+    serve_connection(connection, key).await;
     Ok(())
 }

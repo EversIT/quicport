@@ -5,11 +5,17 @@
 //! breakdown.
 
 pub mod backend_client;
+pub mod http_ingress;
+pub mod metrics;
 pub mod quic_listener;
+pub mod registry;
+pub mod tcp_ingress;
 pub mod tls;
 
 pub use backend_client::{BackendClient, TokenValidator, ValidateOutcome};
+pub use metrics::MetricsStore;
 pub use quic_listener::{accept_handshake, bind, HandshakeAcceptError, ListenerError};
+pub use registry::{ClientConnection, RoundRobinRegistry};
 pub use tls::TlsError;
 
 /// Default control-plane QUIC port if `CONTROL_QUIC_PORT` isn't set -

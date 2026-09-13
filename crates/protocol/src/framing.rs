@@ -49,15 +49,41 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
 /// Reads back one frame written by `write_frame`. Rejects an oversized
 /// length prefix before allocating a buffer for it.
 pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, FrameError> {
+    read_frame_or_eof(reader)
+        .await?
+        .ok_or_else(|| FrameError::Io(std::io::ErrorKind::UnexpectedEof.into()))
+}
+
+/// Like `read_frame`, but a clean end-of-stream exactly at a frame boundary
+/// (no bytes at all read for the next length prefix) returns `Ok(None)`
+/// instead of an error - the signal a body-chunk stream uses for "no more
+/// chunks", since closing the send half of a QUIC stream is how a sender
+/// says "that's the whole body" rather than a dedicated end-of-body frame.
+/// An EOF *mid*-frame (after the length prefix, or partway through the
+/// payload) is still a real error - the peer went away mid-write, not at a
+/// clean boundary.
+pub async fn read_frame_or_eof<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> Result<Option<Vec<u8>>, FrameError> {
     let mut len_bytes = [0u8; 4];
-    reader.read_exact(&mut len_bytes).await?;
+    let mut read_so_far = 0;
+    while read_so_far < len_bytes.len() {
+        let n = reader.read(&mut len_bytes[read_so_far..]).await?;
+        if n == 0 {
+            if read_so_far == 0 {
+                return Ok(None);
+            }
+            return Err(FrameError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        read_so_far += n;
+    }
     let len = u32::from_be_bytes(len_bytes);
     if len > MAX_FRAME_BYTES {
         return Err(FrameError::TooLarge(len));
     }
     let mut buf = vec![0u8; len as usize];
     reader.read_exact(&mut buf).await?;
-    Ok(buf)
+    Ok(Some(buf))
 }
 
 /// Writes `value` as a plaintext JSON frame - only for the handshake, where
@@ -114,6 +140,21 @@ pub async fn read_sealed_chunk<R: AsyncRead + Unpin>(
     key: &TunnelKey,
 ) -> Result<Vec<u8>, FrameError> {
     Ok(crypto::open(key, &read_frame(reader).await?)?)
+}
+
+/// Reads one sealed body chunk, or `Ok(None)` once the sender has closed
+/// its send half - the terminator for a streamed body (see
+/// `read_frame_or_eof`), so callers can `while let Some(chunk) =
+/// read_sealed_chunk_or_eof(...).await?` instead of needing an explicit
+/// end-of-body frame.
+pub async fn read_sealed_chunk_or_eof<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    key: &TunnelKey,
+) -> Result<Option<Vec<u8>>, FrameError> {
+    match read_frame_or_eof(reader).await? {
+        Some(sealed) => Ok(Some(crypto::open(key, &sealed)?)),
+        None => Ok(None),
+    }
 }
 
 #[cfg(test)]
@@ -215,5 +256,73 @@ mod tests {
         let mut cursor = Cursor::new(buf);
         let back = read_sealed_chunk(&mut cursor, &key).await.unwrap();
         assert_eq!(back, chunk);
+    }
+
+    #[tokio::test]
+    async fn read_frame_or_eof_returns_none_at_a_clean_boundary() {
+        let mut cursor = Cursor::new(Vec::<u8>::new());
+        let result = read_frame_or_eof(&mut cursor).await.unwrap();
+        assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn read_frame_or_eof_errors_on_a_truncated_length_prefix() {
+        let mut cursor = Cursor::new(vec![0u8, 0u8]); // only 2 of 4 length bytes
+        let err = read_frame_or_eof(&mut cursor).await.unwrap_err();
+        assert!(matches!(err, FrameError::Io(_)));
+    }
+
+    #[tokio::test]
+    async fn read_frame_or_eof_errors_on_a_truncated_payload() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, b"hello").await.unwrap();
+        buf.truncate(buf.len() - 2); // cut off mid-payload
+        let mut cursor = Cursor::new(buf);
+        let err = read_frame_or_eof(&mut cursor).await.unwrap_err();
+        assert!(matches!(err, FrameError::Io(_)));
+    }
+
+    #[tokio::test]
+    async fn read_frame_or_eof_reads_multiple_frames_then_eof() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, b"one").await.unwrap();
+        write_frame(&mut buf, b"two").await.unwrap();
+        let mut cursor = Cursor::new(buf);
+
+        assert_eq!(
+            read_frame_or_eof(&mut cursor).await.unwrap(),
+            Some(b"one".to_vec())
+        );
+        assert_eq!(
+            read_frame_or_eof(&mut cursor).await.unwrap(),
+            Some(b"two".to_vec())
+        );
+        assert_eq!(read_frame_or_eof(&mut cursor).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sealed_chunk_or_eof_reads_chunks_then_none() {
+        let key = derive_tunnel_key("tok_abc123");
+        let mut buf = Vec::new();
+        write_sealed_chunk(&mut buf, &key, b"chunk-one")
+            .await
+            .unwrap();
+        write_sealed_chunk(&mut buf, &key, b"chunk-two")
+            .await
+            .unwrap();
+        let mut cursor = Cursor::new(buf);
+
+        assert_eq!(
+            read_sealed_chunk_or_eof(&mut cursor, &key).await.unwrap(),
+            Some(b"chunk-one".to_vec())
+        );
+        assert_eq!(
+            read_sealed_chunk_or_eof(&mut cursor, &key).await.unwrap(),
+            Some(b"chunk-two".to_vec())
+        );
+        assert_eq!(
+            read_sealed_chunk_or_eof(&mut cursor, &key).await.unwrap(),
+            None
+        );
     }
 }
