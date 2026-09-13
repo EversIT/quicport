@@ -52,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
     )
     .parse()?;
     let public_port: u16 = env_or("PORT", "8080").parse()?;
+    let internal_port: u16 = env_or("INTERNAL_PORT", "8081").parse()?;
     let server_cert_pem = decode_env_pem("TUNNEL_CONTROL_TLS_CERT")?;
     let server_key_pem = decode_env_pem("TUNNEL_CONTROL_TLS_KEY")?;
     let ca_pem = decode_env_pem("TUNNEL_CA_CERT")?;
@@ -81,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(rate_limit_per_minute)),
         trust_proxy,
         metrics: state.metrics.clone(),
-        public_hostname,
+        public_hostname: public_hostname.clone(),
         backend_url: backend_url.clone(),
         internal_secret: internal_secret.clone(),
         http_client: reqwest::Client::new(),
@@ -95,6 +96,24 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     println!("[tunnel-server-rs] public HTTP ingress on [::]:{public_port}");
+
+    // Loopback-only internal listener backing Caddy's on-demand-TLS `ask`
+    // callback (see `internal` module doc comment) - never reachable except
+    // from this same pod's network namespace.
+    let internal_state = tunnel_server::internal::InternalState {
+        public_hostname,
+        backend_url: backend_url.clone(),
+        internal_secret: internal_secret.clone(),
+        http_client: reqwest::Client::new(),
+    };
+    let internal_listener = tokio::net::TcpListener::bind(("127.0.0.1", internal_port)).await?;
+    let internal_service = tunnel_server::internal::router(internal_state).into_make_service();
+    tokio::spawn(async move {
+        if let Err(err) = axum::serve(internal_listener, internal_service).await {
+            eprintln!("[tunnel-server-rs] internal ask-tls listener error: {err}");
+        }
+    });
+    println!("[tunnel-server-rs] internal ask-tls listener on 127.0.0.1:{internal_port}");
 
     // Periodic metrics/logs push loop - same interval as the old
     // `METRICS_PUSH_INTERVAL_MS`.

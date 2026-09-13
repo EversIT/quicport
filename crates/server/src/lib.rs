@@ -6,6 +6,7 @@
 
 pub mod backend_client;
 pub mod http_ingress;
+pub mod internal;
 pub mod metrics;
 pub mod quic_listener;
 pub mod registry;
