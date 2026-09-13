@@ -9,15 +9,15 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tunnel_client_rs::{
+use tunnel_client::{
     connect_quic, derive_tunnel_key, perform_handshake, serve_connection, ReplicaInfo,
 };
 use tunnel_protocol_rs::RouteConfig;
-use tunnel_server_rs::backend_client::test_support::FixedTokenValidator;
-use tunnel_server_rs::backend_client::ReplicaInfo as ServerReplicaInfo;
-use tunnel_server_rs::registry::{ClientConnection, RoundRobinRegistry};
-use tunnel_server_rs::tcp_ingress::TcpListenerRegistry;
-use tunnel_server_rs::{accept_handshake, bind};
+use tunnel_server::backend_client::test_support::FixedTokenValidator;
+use tunnel_server::backend_client::ReplicaInfo as ServerReplicaInfo;
+use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
+use tunnel_server::tcp_ingress::TcpListenerRegistry;
+use tunnel_server::{accept_handshake, bind};
 
 struct TestPki {
     ca_pem: String,

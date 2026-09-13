@@ -6,10 +6,10 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
-use tunnel_server_rs::backend_client::ReplicaInfo;
-use tunnel_server_rs::registry::{ClientConnection, RoundRobinRegistry};
-use tunnel_server_rs::tcp_ingress::TcpListenerRegistry;
-use tunnel_server_rs::{
+use tunnel_server::backend_client::ReplicaInfo;
+use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
+use tunnel_server::tcp_ingress::TcpListenerRegistry;
+use tunnel_server::{
     accept_handshake, bind, http_ingress, BackendClient, MetricsStore, TokenValidator,
 };
 
@@ -48,7 +48,7 @@ async fn main() -> anyhow::Result<()> {
 
     let control_quic_port: u16 = env_or(
         "CONTROL_QUIC_PORT",
-        &tunnel_server_rs::DEFAULT_CONTROL_QUIC_PORT.to_string(),
+        &tunnel_server::DEFAULT_CONTROL_QUIC_PORT.to_string(),
     )
     .parse()?;
     let public_port: u16 = env_or("PORT", "8080").parse()?;

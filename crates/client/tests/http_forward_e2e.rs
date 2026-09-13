@@ -10,14 +10,14 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tunnel_client_rs::{
+use tunnel_client::{
     connect_quic, derive_tunnel_key, perform_handshake, serve_connection, ReplicaInfo,
 };
 use tunnel_protocol_rs::RouteConfig;
-use tunnel_server_rs::backend_client::test_support::FixedTokenValidator;
-use tunnel_server_rs::backend_client::ReplicaInfo as ServerReplicaInfo;
-use tunnel_server_rs::registry::{ClientConnection, RoundRobinRegistry};
-use tunnel_server_rs::{accept_handshake, bind, http_ingress};
+use tunnel_server::backend_client::test_support::FixedTokenValidator;
+use tunnel_server::backend_client::ReplicaInfo as ServerReplicaInfo;
+use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
+use tunnel_server::{accept_handshake, bind, http_ingress};
 
 struct TestPki {
     ca_pem: String,
@@ -173,7 +173,7 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
         connections: http_ingress_connections,
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
         trust_proxy: false,
-        metrics: Arc::new(tunnel_server_rs::MetricsStore::new()),
+        metrics: Arc::new(tunnel_server::MetricsStore::new()),
     };
     let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
         .await

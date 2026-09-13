@@ -95,9 +95,9 @@ fn extract_host(server_url: &str) -> Option<String> {
 }
 
 /// Kept as its own tiny module so `DEFAULT_CONTROL_QUIC_PORT`'s single
-/// source of truth is `tunnel_server_rs`, not duplicated here - but this
+/// source of truth is `tunnel_server`, not duplicated here - but this
 /// crate can't depend on that binary crate's *library* target at normal
-/// (non-dev) dependency time without risking a cycle once `tunnel_server_rs`
+/// (non-dev) dependency time without risking a cycle once `tunnel_server`
 /// grows a dev-dependency back on this crate for integration tests, so the
 /// value is just mirrored with a test asserting it stays in sync.
 mod tunnel_server_addr {
@@ -128,7 +128,7 @@ mod tests {
     fn default_quic_port_matches_the_server_crate() {
         assert_eq!(
             tunnel_server_addr::DEFAULT_CONTROL_QUIC_PORT,
-            tunnel_server_rs::DEFAULT_CONTROL_QUIC_PORT
+            tunnel_server::DEFAULT_CONTROL_QUIC_PORT
         );
     }
 }

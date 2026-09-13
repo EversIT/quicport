@@ -18,7 +18,7 @@ fn parse_certs(pem: &str) -> Result<Vec<CertificateDer<'static>>, TlsError> {
     let certs = rustls_pemfile::certs(&mut reader)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| TlsError::InvalidCert)?;
-    // See tunnel_server_rs's identical helper: garbage input parses as an
+    // See tunnel_server's identical helper: garbage input parses as an
     // empty list, not an error - treat that as invalid too.
     if certs.is_empty() {
         return Err(TlsError::InvalidCert);

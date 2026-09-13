@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use tunnel_client_rs::{
+use tunnel_client::{
     connect_quic, log, perform_handshake, resolve_connection_info, serve_connection, Level,
     ReplicaInfo,
 };
@@ -78,7 +78,7 @@ async fn main() {
 }
 
 async fn run_connection(
-    info: &tunnel_client_rs::ConnectionInfo,
+    info: &tunnel_client::ConnectionInfo,
     token: &str,
     replica: &ReplicaInfo,
     connection_id: &str,
@@ -117,7 +117,7 @@ async fn run_connection(
     // The AEAD key is a pure function of the token (see
     // `tunnel_protocol_rs::derive_tunnel_key`) - both sides derive it
     // independently, no exchange happens over the wire.
-    let key = tunnel_client_rs::derive_tunnel_key(token);
+    let key = tunnel_client::derive_tunnel_key(token);
     serve_connection(connection, key).await;
     Ok(())
 }

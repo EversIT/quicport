@@ -1,15 +1,16 @@
 {
-  "name": "tunnel_server_rs",
+  "name": "tunnel-server",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "projectType": "application",
-  "sourceRoot": "apps/tunnel_server_rs/src",
+  "sourceRoot": "apps/tunnel-server/src",
   "targets": {
     "build": {
       "cache": true,
       "executor": "@monodon/rust:build",
       "outputs": ["{options.target-dir}/release"],
       "options": {
-        "target-dir": "dist/target/tunnel_server_rs",
+        "target-dir": "dist/target/tunnel_server",
+        "package": "tunnel_server",
         "release": true
       }
     },
@@ -18,7 +19,8 @@
       "executor": "@monodon/rust:test",
       "outputs": ["{options.target-dir}"],
       "options": {
-        "target-dir": "dist/target/tunnel_server_rs",
+        "target-dir": "dist/target/tunnel_server",
+        "package": "tunnel_server",
         "passWithNoTests": false
       },
       "configurations": {
@@ -32,7 +34,8 @@
       "executor": "@monodon/rust:build",
       "outputs": ["{options.target-dir}/aarch64-unknown-linux-gnu"],
       "options": {
-        "target-dir": "dist/target/tunnel_server_rs",
+        "target-dir": "dist/target/tunnel_server",
+        "package": "tunnel_server",
         "target": "aarch64-unknown-linux-gnu",
         "release": true
       }
@@ -42,14 +45,16 @@
       "executor": "@monodon/rust:lint",
       "outputs": ["{options.target-dir}"],
       "options": {
-        "target-dir": "dist/target/tunnel_server_rs"
+        "target-dir": "dist/target/tunnel_server",
+        "package": "tunnel_server"
       }
     },
     "run": {
       "executor": "@monodon/rust:run",
       "outputs": ["{options.target-dir}"],
       "options": {
-        "target-dir": "dist/target/tunnel_server_rs"
+        "target-dir": "dist/target/tunnel_server",
+        "package": "tunnel_server"
       },
       "configurations": {
         "production": {
@@ -63,7 +68,7 @@
       "options": {
         "engine": "docker",
         "file": "{workspaceRoot}/rust.Dockerfile",
-        "build-args": ["APP_NAME=tunnel_server_rs"],
+        "build-args": ["APP_NAME=tunnel_server"],
         "metadata": {
           "images": ["eversit-tunnel-server"],
           "load": "true",
@@ -77,7 +82,7 @@
       "options": {
         "engine": "docker",
         "file": "{workspaceRoot}/rust.Dockerfile",
-        "build-args": ["APP_NAME=tunnel_server_rs", "GIT_HASH=${GITHUB_SHA}"],
+        "build-args": ["APP_NAME=tunnel_server", "GIT_HASH=${GITHUB_SHA}"],
         "platforms": ["linux/amd64", "linux/arm64"],
         "cache-from": ["type=registry,ref=${EVERSIT_TUNNEL_SERVER}:buildcache"],
         "cache-to": [

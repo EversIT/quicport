@@ -1,14 +1,14 @@
 [package]
-name = "tunnel_server_rs"
+name = "tunnel_server"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "tunnel_server_rs"
+name = "tunnel_server"
 path = "src/lib.rs"
 
 [[bin]]
-name = "tunnel_server_rs"
+name = "tunnel_server"
 path = "src/main.rs"
 
 [dependencies]
@@ -32,8 +32,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [features]
 # Exposes backend_client::test_support outside this crate's own test
-# builds - needed so tunnel_client_rs's cross-crate integration test
-# (apps/tunnel_client_rs/tests/handshake_e2e.rs) can use
+# builds - needed so tunnel_client's cross-crate integration test
+# (apps/tunnel-client/tests/handshake_e2e.rs) can use
 # FixedTokenValidator without a real backend. `#[cfg(test)]` alone only
 # applies within this crate's own `cargo test`, not to consumers.
 test-support = []

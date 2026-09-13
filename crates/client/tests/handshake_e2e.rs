@@ -8,9 +8,9 @@
 //! connection surviving a real path/IP change) needs an actual network
 //! move and is a manual Phase-1 step, not something this test can exercise.
 
-use tunnel_client_rs::{connect_quic, perform_handshake, ReplicaInfo};
-use tunnel_server_rs::backend_client::test_support::FixedTokenValidator;
-use tunnel_server_rs::{accept_handshake, bind};
+use tunnel_client::{connect_quic, perform_handshake, ReplicaInfo};
+use tunnel_server::backend_client::test_support::FixedTokenValidator;
+use tunnel_server::{accept_handshake, bind};
 
 struct TestPki {
     ca_pem: String,
