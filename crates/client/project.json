@@ -1,0 +1,104 @@
+{
+  "name": "tunnel_client_rs",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/tunnel_client_rs/src",
+  "targets": {
+    "build": {
+      "cache": true,
+      "executor": "@monodon/rust:build",
+      "outputs": ["{options.target-dir}/release"],
+      "options": {
+        "target-dir": "dist/target/tunnel_client_rs",
+        "release": true
+      }
+    },
+    "test": {
+      "cache": true,
+      "executor": "@monodon/rust:test",
+      "outputs": ["{options.target-dir}"],
+      "options": {
+        "target-dir": "dist/target/tunnel_client_rs",
+        "passWithNoTests": false
+      },
+      "configurations": {
+        "production": {
+          "release": true
+        }
+      }
+    },
+    "build-arm64": {
+      "cache": true,
+      "executor": "@monodon/rust:build",
+      "outputs": ["{options.target-dir}/aarch64-unknown-linux-gnu"],
+      "options": {
+        "target-dir": "dist/target/tunnel_client_rs",
+        "target": "aarch64-unknown-linux-gnu",
+        "release": true
+      }
+    },
+    "lint": {
+      "cache": true,
+      "executor": "@monodon/rust:lint",
+      "outputs": ["{options.target-dir}"],
+      "options": {
+        "target-dir": "dist/target/tunnel_client_rs"
+      }
+    },
+    "run": {
+      "executor": "@monodon/rust:run",
+      "outputs": ["{options.target-dir}"],
+      "options": {
+        "target-dir": "dist/target/tunnel_client_rs"
+      },
+      "configurations": {
+        "production": {
+          "release": true
+        }
+      }
+    },
+    "container:local": {
+      "executor": "@nx-tools/nx-container:build",
+      "dependsOn": ["build"],
+      "options": {
+        "engine": "docker",
+        "file": "{workspaceRoot}/rust.Dockerfile",
+        "build-args": ["APP_NAME=tunnel_client_rs"],
+        "metadata": {
+          "images": ["eversitd"],
+          "load": "true",
+          "tags": ["latest"]
+        }
+      }
+    },
+    "container": {
+      "executor": "@nx-tools/nx-container:build",
+      "dependsOn": ["build", "build-arm64"],
+      "options": {
+        "engine": "docker",
+        "file": "{workspaceRoot}/rust.Dockerfile",
+        "build-args": ["APP_NAME=tunnel_client_rs", "GIT_HASH=${GITHUB_SHA}"],
+        "platforms": ["linux/amd64", "linux/arm64"],
+        "cache-from": ["type=registry,ref=${EVERSIT_TUNNEL_CLIENT}:buildcache"],
+        "cache-to": [
+          "type=registry,ref=${EVERSIT_TUNNEL_CLIENT}:buildcache,mode=max"
+        ],
+        "metadata": {
+          "images": ["${EVERSIT_TUNNEL_CLIENT}", "docker.io/eversit/eversitd"],
+          "tags": [
+            "latest",
+            "type=schedule",
+            "type=ref,event=branch",
+            "type=ref,event=tag",
+            "type=ref,event=pr",
+            "type=semver,pattern={{version}}",
+            "type=semver,pattern={{major}}",
+            "type=semver,pattern={{major}}.{{minor}}",
+            "type=sha,prefix=sha-"
+          ]
+        }
+      }
+    }
+  },
+  "tags": []
+}
