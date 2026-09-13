@@ -1294,11 +1294,36 @@ const controlServer = https.createServer(
 
 const wss = new WebSocketServer({ server: controlServer, path: '/register' });
 wss.on('connection', (socket, req) => {
+  (socket as WebSocket & { isAlive?: boolean }).isAlive = true;
+  socket.on('pong', function pong(this: WebSocket & { isAlive?: boolean }) {
+    this.isAlive = true;
+  });
   handleRegistration(socket, req).catch((err) => {
     console.error(`[tunnel-server] registration error: ${err}`);
     socket.close(1011, 'Internal error');
   });
 });
+
+// A tunnel-client can disappear without a close frame ever arriving - its
+// network can drop, or a NAT mapping upstream can silently expire - leaving
+// this socket (and everything registered against it: routes, pending
+// requests, TCP sockets) stuck open forever from the server's point of
+// view. Ping every connected client and terminate any that didn't
+// pong since the last sweep, so socket.on('close') above still fires and
+// tears the stale registration down.
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const heartbeatInterval = setInterval(() => {
+  for (const socket of wss.clients) {
+    const tracked = socket as WebSocket & { isAlive?: boolean };
+    if (tracked.isAlive === false) {
+      socket.terminate();
+      continue;
+    }
+    tracked.isAlive = false;
+    socket.ping();
+  }
+}, HEARTBEAT_INTERVAL_MS);
+wss.on('close', () => clearInterval(heartbeatInterval));
 
 controlServer.listen(CONTROL_TLS_PORT, '::', () => {
   console.log(

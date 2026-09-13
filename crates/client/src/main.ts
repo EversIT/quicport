@@ -633,6 +633,16 @@ function send(socket: WebSocket, message: TunnelMessage) {
   socket.send(JSON.stringify(encryptMessage(tunnelKey, message)));
 }
 
+// The server can vanish without ever sending a close frame - e.g. the
+// homelab's ISP hands out a new WAN IP overnight, which silently drops the
+// NAT mapping the existing TCP connection relied on. No FIN/RST ever
+// arrives, so without a heartbeat this socket would sit "connected" forever
+// while actually being dead. Ping every HEARTBEAT_INTERVAL_MS and require a
+// pong within HEARTBEAT_TIMEOUT_MS, or tear the socket down so the existing
+// reconnect-on-close logic below kicks in.
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_TIMEOUT_MS = 10_000;
+
 function connect(info: ConnectionInfo) {
   const url = `${info.serverUrl.replace(/\/$/, '')}/register`;
   const socket = new WebSocket(url, {
@@ -655,8 +665,35 @@ function connect(info: ConnectionInfo) {
     ca: info.caCert,
   });
 
+  let heartbeatTimer: NodeJS.Timeout | undefined;
+  let pongTimer: NodeJS.Timeout | undefined;
+
+  function scheduleHeartbeat() {
+    heartbeatTimer = setTimeout(() => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      socket.ping();
+      pongTimer = setTimeout(() => {
+        console.log(
+          '[tunnel-client] no pong from server, terminating stale connection',
+        );
+        socket.terminate();
+      }, HEARTBEAT_TIMEOUT_MS);
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  function clearHeartbeat() {
+    if (heartbeatTimer) clearTimeout(heartbeatTimer);
+    if (pongTimer) clearTimeout(pongTimer);
+  }
+
   socket.on('open', () => {
     console.log('[tunnel-client] connected');
+    scheduleHeartbeat();
+  });
+
+  socket.on('pong', () => {
+    if (pongTimer) clearTimeout(pongTimer);
+    scheduleHeartbeat();
   });
 
   socket.on('message', async (raw) => {
@@ -682,6 +719,7 @@ function connect(info: ConnectionInfo) {
   });
 
   socket.on('close', (code, reason) => {
+    clearHeartbeat();
     for (const local of tcpSockets.values()) {
       local.destroy();
     }
