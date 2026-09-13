@@ -9,7 +9,7 @@
       "executor": "@monodon/rust:build",
       "outputs": ["{options.target-dir}/release"],
       "options": {
-        "target-dir": "dist/target/tunnel_server",
+        "target-dir": "dist/target",
         "package": "tunnel_server",
         "release": true
       }
@@ -19,7 +19,7 @@
       "executor": "@monodon/rust:test",
       "outputs": ["{options.target-dir}"],
       "options": {
-        "target-dir": "dist/target/tunnel_server",
+        "target-dir": "dist/target",
         "package": "tunnel_server",
         "passWithNoTests": false
       },
@@ -34,7 +34,7 @@
       "executor": "@monodon/rust:build",
       "outputs": ["{options.target-dir}/aarch64-unknown-linux-gnu"],
       "options": {
-        "target-dir": "dist/target/tunnel_server",
+        "target-dir": "dist/target",
         "package": "tunnel_server",
         "target": "aarch64-unknown-linux-gnu",
         "release": true
@@ -45,7 +45,7 @@
       "executor": "@monodon/rust:lint",
       "outputs": ["{options.target-dir}"],
       "options": {
-        "target-dir": "dist/target/tunnel_server",
+        "target-dir": "dist/target",
         "package": "tunnel_server"
       }
     },
@@ -53,7 +53,7 @@
       "executor": "@monodon/rust:run",
       "outputs": ["{options.target-dir}"],
       "options": {
-        "target-dir": "dist/target/tunnel_server",
+        "target-dir": "dist/target",
         "package": "tunnel_server"
       },
       "configurations": {
