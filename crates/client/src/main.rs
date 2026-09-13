@@ -1,0 +1,121 @@
+use std::time::Duration;
+
+use tunnel_client_rs::{
+    connect_quic, log, perform_handshake, resolve_connection_info, Level, ReplicaInfo,
+};
+
+/// Reads `--flag value` from argv - lets `docker run eversit/eversitd
+/// --token xxx` work (Docker appends any trailing args to the image's
+/// CMD), not just `-e TUNNEL_TOKEN=xxx`.
+fn arg_value(flag: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter()
+        .position(|arg| arg == flag)
+        .and_then(|index| args.get(index + 1))
+        .cloned()
+}
+
+#[tokio::main]
+async fn main() {
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("no other rustls crypto provider installed yet");
+
+    let token = arg_value("--token")
+        .or_else(|| std::env::var("TUNNEL_TOKEN").ok())
+        .unwrap_or_else(|| {
+            log(
+                Level::Err,
+                "A connection token is required: --token xxx, or TUNNEL_TOKEN (get it from the dashboard when creating a tunnel).",
+                &[],
+            );
+            std::process::exit(1);
+        });
+
+    let info = match resolve_connection_info(&token).await {
+        Ok(info) => info,
+        Err(err) => {
+            log(Level::Err, &err.to_string(), &[]);
+            std::process::exit(1);
+        }
+    };
+
+    let replica = ReplicaInfo {
+        id: uuid::Uuid::new_v4().to_string(),
+        hostname: hostname::get()
+            .ok()
+            .and_then(|h| h.into_string().ok())
+            .unwrap_or_else(|| "-".to_string()),
+        platform: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+    };
+
+    loop {
+        // Regenerated per attempt, mirroring cloudflared's own "connection"
+        // field - it identifies this specific QUIC connection, not the
+        // replica (that's `replica.id`) or the tunnel.
+        let connection_id = uuid::Uuid::new_v4().to_string();
+
+        match run_connection(&info, &token, &replica, &connection_id).await {
+            Ok(()) => {}
+            Err(message) => {
+                log(
+                    Level::Err,
+                    "connection error",
+                    &[("connection", &connection_id), ("error", &message)],
+                );
+            }
+        }
+
+        log(
+            Level::Inf,
+            "Retrying connection in 3s",
+            &[("connection", &connection_id)],
+        );
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+async fn run_connection(
+    info: &tunnel_client_rs::ConnectionInfo,
+    token: &str,
+    replica: &ReplicaInfo,
+    connection_id: &str,
+) -> Result<(), String> {
+    let connection = connect_quic(
+        &info.server_host,
+        info.quic_port,
+        &info.client_cert,
+        &info.client_key,
+        &info.ca_cert,
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+
+    match perform_handshake(&connection, token, replica)
+        .await
+        .map_err(|err| err.to_string())?
+    {
+        Ok(ack) => {
+            log(
+                Level::Inf,
+                "Registered tunnel connection",
+                &[
+                    ("connection", connection_id),
+                    ("tunnelId", &ack.tunnel_id),
+                    ("ip", &info.server_host),
+                    ("protocol", "quic"),
+                ],
+            );
+        }
+        Err(error) => {
+            return Err(format!("handshake rejected: {}", error.message));
+        }
+    }
+
+    // Phase 2+ wires HTTP/TCP forwarding onto this connection; for now just
+    // stay connected (proving the QUIC transport itself, incl. surviving a
+    // path/IP change, is Phase 1's actual goal).
+    connection.closed().await;
+    Ok(())
+}

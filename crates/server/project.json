@@ -1,64 +1,54 @@
 {
-  "name": "tunnel-server",
+  "name": "tunnel_server_rs",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "apps/tunnel-server/src",
   "projectType": "application",
-  "tags": [],
+  "sourceRoot": "apps/tunnel_server_rs/src",
   "targets": {
     "build": {
-      "executor": "@nx/esbuild:esbuild",
-      "outputs": ["{options.outputPath}"],
-      "defaultConfiguration": "production",
+      "cache": true,
+      "executor": "@monodon/rust:build",
+      "outputs": ["{options.target-dir}"],
       "options": {
-        "platform": "node",
-        "outputPath": "dist/apps/tunnel-server",
-        "format": ["cjs"],
-        "bundle": true,
-        "thirdParty": true,
-        "main": "apps/tunnel-server/src/main.ts",
-        "tsConfig": "apps/tunnel-server/tsconfig.app.json",
-        "assets": ["apps/tunnel-server/src/assets"],
-        "generatePackageJson": false,
-        "esbuildOptions": {
-          "sourcemap": true,
-          "outExtension": {
-            ".js": ".js"
-          }
-        }
+        "target-dir": "dist/target/tunnel_server_rs"
       },
       "configurations": {
-        "development": {},
         "production": {
-          "esbuildOptions": {
-            "sourcemap": false,
-            "outExtension": {
-              ".js": ".js"
-            }
-          }
-        }
-      }
-    },
-    "serve": {
-      "continuous": true,
-      "executor": "@nx/js:node",
-      "defaultConfiguration": "development",
-      "dependsOn": ["build"],
-      "options": {
-        "buildTarget": "tunnel-server:build",
-        "runBuildTargetDependencies": false
-      },
-      "configurations": {
-        "development": {
-          "buildTarget": "tunnel-server:build:development"
-        },
-        "production": {
-          "buildTarget": "tunnel-server:build:production"
+          "release": true
         }
       }
     },
     "test": {
+      "cache": true,
+      "executor": "@monodon/rust:test",
+      "outputs": ["{options.target-dir}"],
       "options": {
-        "passWithNoTests": true
+        "target-dir": "dist/target/tunnel_server_rs",
+        "passWithNoTests": false
+      },
+      "configurations": {
+        "production": {
+          "release": true
+        }
+      }
+    },
+    "lint": {
+      "cache": true,
+      "executor": "@monodon/rust:lint",
+      "outputs": ["{options.target-dir}"],
+      "options": {
+        "target-dir": "dist/target/tunnel_server_rs"
+      }
+    },
+    "run": {
+      "executor": "@monodon/rust:run",
+      "outputs": ["{options.target-dir}"],
+      "options": {
+        "target-dir": "dist/target/tunnel_server_rs"
+      },
+      "configurations": {
+        "production": {
+          "release": true
+        }
       }
     },
     "container:local": {
@@ -66,8 +56,8 @@
       "dependsOn": ["build"],
       "options": {
         "engine": "docker",
-        "file": "{workspaceRoot}/node-bundle.Dockerfile",
-        "build-args": ["APP_NAME=tunnel-server"],
+        "file": "{workspaceRoot}/rust.Dockerfile",
+        "build-args": ["APP_NAME=tunnel_server_rs"],
         "metadata": {
           "images": ["eversit-tunnel-server"],
           "load": "true",
@@ -80,8 +70,8 @@
       "dependsOn": ["build"],
       "options": {
         "engine": "docker",
-        "file": "{workspaceRoot}/node-bundle.Dockerfile",
-        "build-args": ["APP_NAME=tunnel-server", "GIT_HASH=${GITHUB_SHA}"],
+        "file": "{workspaceRoot}/rust.Dockerfile",
+        "build-args": ["APP_NAME=tunnel_server_rs", "GIT_HASH=${GITHUB_SHA}"],
         "platforms": ["linux/amd64", "linux/arm64"],
         "cache-from": ["type=registry,ref=${EVERSIT_TUNNEL_SERVER}:buildcache"],
         "cache-to": [
@@ -103,5 +93,6 @@
         }
       }
     }
-  }
+  },
+  "tags": []
 }
