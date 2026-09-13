@@ -64,7 +64,9 @@ pub async fn handle(
     // would hang this stream indefinitely instead of surfacing a clean
     // error back through the tunnel.
     const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 10_000;
-    let connect_timeout_ms = settings.connect_timeout_ms.unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS);
+    let connect_timeout_ms = settings
+        .connect_timeout_ms
+        .unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS);
     let client_builder = reqwest::Client::builder()
         .danger_accept_invalid_certs(settings.tls_skip_verify.unwrap_or(false))
         .connect_timeout(Duration::from_millis(connect_timeout_ms));

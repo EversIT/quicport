@@ -235,3 +235,147 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
 
     server_task.abort();
 }
+
+#[tokio::test]
+async fn http_request_to_an_unreachable_local_target_returns_a_clean_error_response() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let pki = generate_test_pki();
+
+    // Nothing listens here - grab a port and immediately drop the listener
+    // so the connection is refused, mirroring "the customer's local
+    // service isn't running".
+    let dead_port = unused_tcp_port();
+
+    let server_addr = "127.0.0.1:0".parse().unwrap();
+    let endpoint = bind(
+        server_addr,
+        &pki.server_cert_pem,
+        &pki.server_key_pem,
+        &pki.ca_pem,
+    )
+    .unwrap();
+    let quic_port = endpoint.local_addr().unwrap().port();
+
+    let validator = FixedTokenValidator {
+        accepted_token: "test-token".to_string(),
+        tunnel_id: "tun_test".to_string(),
+        routes: vec![RouteConfig {
+            protocol: "HTTP".to_string(),
+            hostname: Some("test.local".to_string()),
+            remote_port: None,
+            local_target: format!("http://127.0.0.1:{dead_port}"),
+            settings: None,
+        }],
+    };
+
+    let connections: Arc<RoundRobinRegistry<String>> = Arc::new(RoundRobinRegistry::new());
+    let http_ingress_connections = connections.clone();
+
+    let server_task = tokio::spawn(async move {
+        let incoming = endpoint.accept().await.unwrap();
+        let connection = incoming.await.unwrap();
+        let (tunnel_id, ack, handshake) = accept_handshake(&connection, &validator)
+            .await
+            .unwrap()
+            .unwrap();
+        let origin_ip = connection.remote_address().ip().to_string();
+
+        let mut http_routes = HashMap::new();
+        for route in &ack.routes {
+            if let Some(hostname) = &route.hostname {
+                http_routes.insert(hostname.clone(), route.clone());
+            }
+        }
+
+        let client_connection = Arc::new(ClientConnection {
+            connection,
+            tunnel_id,
+            key: derive_tunnel_key("test-token"),
+            replica: ServerReplicaInfo {
+                id: handshake.replica_id,
+                hostname: handshake.replica_hostname,
+                platform: handshake.replica_platform,
+                arch: handshake.replica_arch,
+                origin_ip,
+                connected_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+            http_routes,
+            tcp_routes: HashMap::new(),
+        });
+        connections.add("test.local".to_string(), client_connection);
+
+        std::future::pending::<()>().await;
+    });
+
+    let ingress_port = unused_tcp_port();
+    let ingress_state = http_ingress::HttpIngressState {
+        connections: http_ingress_connections,
+        rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
+        trust_proxy: false,
+        metrics: Arc::new(tunnel_server::MetricsStore::new()),
+        public_hostname: "tunnel.test".to_string(),
+        backend_url: "http://127.0.0.1:1".to_string(),
+        internal_secret: None,
+        http_client: reqwest::Client::new(),
+    };
+    let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        axum::serve(
+            ingress_listener,
+            http_ingress::router(ingress_state)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    let connection = connect_quic(
+        "127.0.0.1",
+        quic_port,
+        &pki.client_cert_pem,
+        &pki.client_key_pem,
+        &pki.ca_pem,
+    )
+    .await
+    .unwrap();
+    let replica = ReplicaInfo {
+        id: "replica-1".to_string(),
+        hostname: "test-host".to_string(),
+        platform: "linux".to_string(),
+        arch: "x64".to_string(),
+    };
+    perform_handshake(&connection, "test-token", &replica)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = derive_tunnel_key("test-token");
+    tokio::spawn(serve_connection(connection, key));
+
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let http_client = reqwest::Client::new();
+    let response = http_client
+        .get(format!("http://127.0.0.1:{ingress_port}/some/path"))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .map(|v| v.to_str().unwrap().to_string());
+    eprintln!("status = {status}");
+    eprintln!("content_type = {content_type:?}");
+    let body = response.text().await.unwrap();
+    eprintln!("body = {body:?}");
+
+    assert_eq!(status, 504);
+    assert!(content_type.is_some_and(|v| v.starts_with("text/html")));
+    assert!(!body.is_empty());
+
+    server_task.abort();
+}

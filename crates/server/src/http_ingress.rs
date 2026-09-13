@@ -185,6 +185,9 @@ async fn handle_request(
             build_response(status, response_headers, response_body)
         }
         Err(message) => {
+            eprintln!(
+                "[tunnel-server-rs] forwarding failed for tunnel {tunnel_id} host {hostname}: {message}"
+            );
             state.metrics.bump_request(&tunnel_id, true);
             state.metrics.bump_bytes(&tunnel_id, request_bytes);
             origin_not_responding_response(&message)
