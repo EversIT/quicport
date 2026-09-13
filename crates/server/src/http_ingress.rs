@@ -74,6 +74,12 @@ pub struct HttpIngressState {
     /// otherwise a client could spoof it to dodge rate limiting.
     pub trust_proxy: bool,
     pub metrics: Arc<crate::metrics::MetricsStore>,
+    /// Reserved path on this hostname that isn't a customer route - see
+    /// `proxy_bootstrap`.
+    pub public_hostname: String,
+    pub backend_url: String,
+    pub internal_secret: Option<String>,
+    pub http_client: reqwest::Client,
 }
 
 pub fn router(state: HttpIngressState) -> Router {
@@ -114,6 +120,16 @@ async fn handle_request(
         .next()
         .unwrap_or("")
         .to_string();
+
+    // Reserved path on the tunnel-server's own public hostname (not a
+    // customer route) - lets a tunnel-client bootstrap itself from just its
+    // token by proxying straight to the backend, mirroring the old
+    // `handleBootstrapRequest` special-case. Checked before the normal
+    // hostname->connection routing below, which would otherwise treat this
+    // exactly like an unrouted customer request.
+    if hostname == state.public_hostname && req.uri().path() == "/bootstrap" {
+        return proxy_bootstrap(&state, req).await;
+    }
 
     let Some(connection) = state.connections.pick(&hostname) else {
         return no_connection_response(&hostname);
@@ -168,6 +184,56 @@ async fn handle_request(
             bad_gateway_response(&message)
         }
     }
+}
+
+/// Ports `handleBootstrapRequest`: proxies a tunnel-client's `POST
+/// /bootstrap` straight through to the backend's internal endpoint, which
+/// mints a fresh mTLS client certificate for the presented token. This
+/// process never inspects the token or the response body - it's pure
+/// reverse-proxying, guarded on the backend side by `TunnelInternalGuard`
+/// (this call carries `internal_secret`, a customer's direct request to
+/// this path never could).
+async fn proxy_bootstrap(state: &HttpIngressState, req: Request) -> Response {
+    let body = match axum::body::to_bytes(req.into_body(), MAX_BODY_BYTES as usize).await {
+        Ok(body) => body,
+        Err(_) => return payload_too_large_response(),
+    };
+
+    let mut request = state
+        .http_client
+        .post(format!("{}/api/v1/tunnels/bootstrap", state.backend_url))
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(body);
+    if let Some(secret) = &state.internal_secret {
+        request = request.header("x-tunnel-internal-secret", secret);
+    }
+
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(_) => return bad_gateway_response("failed to reach the tunnel service"),
+    };
+
+    let status = response.status().as_u16();
+    let mut headers = BTreeMap::new();
+    for (name, value) in response.headers() {
+        // Hop-by-hop headers (RFC 9110 §7.6.1) describe THIS proxy hop, not
+        // the one being relayed - forwarding them verbatim would either be
+        // meaningless (e.g. a stale Connection/Transfer-Encoding) or break
+        // axum's own response framing (Content-Length is recomputed from
+        // the body below).
+        let lower = name.as_str().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "connection" | "transfer-encoding" | "content-length" | "keep-alive"
+        ) {
+            continue;
+        }
+        if let Ok(value_str) = value.to_str() {
+            headers.insert(name.as_str().to_string(), value_str.to_string());
+        }
+    }
+    let body = response.bytes().await.unwrap_or_default().to_vec();
+    build_response(status, headers, body)
 }
 
 async fn forward_over_quic(
@@ -309,5 +375,65 @@ mod tests {
             client_ip(&headers, addr, true),
             IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))
         );
+    }
+
+    /// Real end-to-end proof of the `/bootstrap` reverse-proxy: a fake
+    /// "backend" that echoes back whatever body it received alongside a
+    /// fixed status/header, a real `router(state)` bound to a real
+    /// listener, and a real HTTP POST through it.
+    #[tokio::test]
+    async fn bootstrap_path_is_proxied_to_the_backend_verbatim() {
+        let backend_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_port = backend_listener.local_addr().unwrap().port();
+        let backend_router = axum::Router::new().route(
+            "/api/v1/tunnels/bootstrap",
+            axum::routing::post(|headers: HeaderMap, body: Bytes| async move {
+                assert_eq!(
+                    headers.get("x-tunnel-internal-secret").unwrap(),
+                    "test-secret"
+                );
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    body,
+                )
+            }),
+        );
+        tokio::spawn(async move {
+            axum::serve(backend_listener, backend_router).await.unwrap();
+        });
+
+        let state = HttpIngressState {
+            connections: Arc::new(RoundRobinRegistry::new()),
+            rate_limiter: Arc::new(RateLimiter::new(1000)),
+            trust_proxy: false,
+            metrics: Arc::new(crate::metrics::MetricsStore::new()),
+            public_hostname: "tunnel.test".to_string(),
+            backend_url: format!("http://127.0.0.1:{backend_port}"),
+            internal_secret: Some("test-secret".to_string()),
+            http_client: reqwest::Client::new(),
+        };
+
+        let ingress_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ingress_port = ingress_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(
+                ingress_listener,
+                router(state).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+
+        let response = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{ingress_port}/bootstrap"))
+            .header(axum::http::header::HOST, "tunnel.test")
+            .body(r#"{"token":"tok_abc"}"#)
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), r#"{"token":"tok_abc"}"#);
     }
 }

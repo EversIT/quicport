@@ -174,6 +174,10 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
         trust_proxy: false,
         metrics: Arc::new(tunnel_server::MetricsStore::new()),
+        public_hostname: "tunnel.test".to_string(),
+        backend_url: "http://127.0.0.1:1".to_string(),
+        internal_secret: None,
+        http_client: reqwest::Client::new(),
     };
     let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
         .await

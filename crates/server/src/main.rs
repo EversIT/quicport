@@ -60,6 +60,7 @@ async fn main() -> anyhow::Result<()> {
     let internal_secret = std::env::var("TUNNEL_INTERNAL_SECRET").ok();
     let trust_proxy = env_or("TRUST_PROXY", "false") == "true";
     let rate_limit_per_minute: usize = env_or("RATE_LIMIT_PER_MINUTE", "300").parse()?;
+    let public_hostname = std::env::var("PUBLIC_HOSTNAME").unwrap_or_default();
 
     let state = Arc::new(SharedState {
         http_connections: Arc::new(RoundRobinRegistry::new()),
@@ -80,6 +81,10 @@ async fn main() -> anyhow::Result<()> {
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(rate_limit_per_minute)),
         trust_proxy,
         metrics: state.metrics.clone(),
+        public_hostname,
+        backend_url: backend_url.clone(),
+        internal_secret: internal_secret.clone(),
+        http_client: reqwest::Client::new(),
     };
     let ingress_listener = tokio::net::TcpListener::bind(("::", public_port)).await?;
     let ingress_service =
