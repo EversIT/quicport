@@ -29,6 +29,7 @@ http-body-util = "0.1"
 bytes = "1"
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
 
 [features]
 # Exposes backend_client::test_support outside this crate's own test

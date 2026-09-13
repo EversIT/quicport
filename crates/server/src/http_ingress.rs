@@ -33,6 +33,8 @@ use tunnel_protocol_rs::{
 };
 
 use crate::registry::{ClientConnection, RoundRobinRegistry};
+use crate::status_page::{send_status_page, StatusPageOptions, Step};
+use uuid::Uuid;
 
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 
@@ -131,12 +133,16 @@ async fn handle_request(
         return proxy_bootstrap(&state, req).await;
     }
 
+    if hostname.is_empty() {
+        return unknown_hostname_response();
+    }
+
     let Some(connection) = state.connections.pick(&hostname) else {
-        return no_connection_response(&hostname);
+        return no_connection_response();
     };
 
     let Some(route) = connection.http_routes.get(&hostname) else {
-        return no_connection_response(&hostname);
+        return no_connection_response();
     };
 
     let method = req.method().to_string();
@@ -181,7 +187,7 @@ async fn handle_request(
         Err(message) => {
             state.metrics.bump_request(&tunnel_id, true);
             state.metrics.bump_bytes(&tunnel_id, request_bytes);
-            bad_gateway_response(&message)
+            origin_not_responding_response(&message)
         }
     }
 }
@@ -305,23 +311,59 @@ fn build_response(status: u16, headers: BTreeMap<String, String>, body: Vec<u8>)
         .unwrap_or_else(|_| bad_gateway_response("failed to build response"))
 }
 
-// Minimal status pages - the old TS server renders branded Cloudflare-style
-// pages here; that's a follow-up visual-parity task (Phase 4/5), not
-// attempted in this pass so the forwarding logic itself stays the focus.
-fn no_connection_response(hostname: &str) -> Response {
-    (
-        StatusCode::BAD_GATEWAY,
-        format!("Tunnel client is not connected for {hostname}"),
-    )
-        .into_response()
+// Cloudflare-style branded pages, ported verbatim (copy, styling, and the
+// "You -> Eversit Tunnel -> origin" step diagram) from the old TS server's
+// `renderStatusPage` - see `status_page.rs`. Kept separate from
+// `no_connection_response`/`origin_not_responding_response` below matching
+// the old code's own split between a request that never found a route at
+// all (nothing to diagnose) and one that found a route but the client or
+// its origin didn't answer (a step in the diagram is the failure).
+// Plain-text fallback for failures that aren't a customer's tunnel at all
+// (talking to our own backend, or building a malformed response) - the old
+// TS server used plain `sendError` for these too, not the branded page.
+fn bad_gateway_response(message: &str) -> Response {
+    (StatusCode::BAD_GATEWAY, message.to_string()).into_response()
 }
 
-fn bad_gateway_response(message: &str) -> Response {
-    (
-        StatusCode::BAD_GATEWAY,
-        format!("Local service unreachable: {message}"),
-    )
-        .into_response()
+fn unknown_hostname_response() -> Response {
+    send_status_page(StatusPageOptions {
+        status: StatusCode::NOT_FOUND,
+        title: "No tunnel configured for this address",
+        description: "This hostname isn't set up as an Eversit Tunnel route. Double-check the domain in your dashboard, or that DNS has finished propagating.",
+        request_id: Uuid::new_v4().to_string(),
+        steps: None,
+        detail: None,
+    })
+}
+
+fn no_connection_response() -> Response {
+    send_status_page(StatusPageOptions {
+        status: StatusCode::BAD_GATEWAY,
+        title: "Tunnel client is not connected",
+        description: "Eversit Tunnel is routing correctly, but no tunnel-client is currently online for this address. The operator needs to start (or reconnect) their tunnel-client.",
+        request_id: Uuid::new_v4().to_string(),
+        steps: Some(vec![
+            Step { label: "You", ok: true },
+            Step { label: "Eversit Tunnel", ok: true },
+            Step { label: "Tunnel Client", ok: false },
+        ]),
+        detail: None,
+    })
+}
+
+fn origin_not_responding_response(message: &str) -> Response {
+    send_status_page(StatusPageOptions {
+        status: StatusCode::GATEWAY_TIMEOUT,
+        title: "The server behind this tunnel did not respond",
+        description: "Eversit Tunnel delivered your request to the tunnel-client, but the local server it forwards to didn't answer in time (or refused the connection). This is almost always an issue with that origin server, not with Eversit Tunnel.",
+        request_id: Uuid::new_v4().to_string(),
+        steps: Some(vec![
+            Step { label: "You", ok: true },
+            Step { label: "Eversit Tunnel", ok: true },
+            Step { label: "Origin Server", ok: false },
+        ]),
+        detail: Some(message),
+    })
 }
 
 fn payload_too_large_response() -> Response {

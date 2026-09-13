@@ -10,6 +10,7 @@ pub mod internal;
 pub mod metrics;
 pub mod quic_listener;
 pub mod registry;
+pub mod status_page;
 pub mod tcp_ingress;
 pub mod tls;
 
