@@ -34,6 +34,26 @@ function argValue(flag: string): string | undefined {
   return index !== -1 ? process.argv[index + 1] : undefined;
 }
 
+// Structured logging in cloudflared's own style (timestamp, level,
+// message, key=value fields) rather than a bare "[tunnel-client] ..."
+// prefix - this process's stdout ends up in the same log viewers customers
+// already know from cloudflared, so it should read the same way there.
+type LogLevel = 'INF' | 'WRN' | 'ERR';
+
+function log(
+  level: LogLevel,
+  message: string,
+  fields: Record<string, string | number> = {},
+) {
+  const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const fieldsStr = Object.entries(fields)
+    .map(([key, value]) => `${key}=${value}`)
+    .join(' ');
+  console.log(
+    `${timestamp} ${level} ${message}${fieldsStr ? ` ${fieldsStr}` : ''}`,
+  );
+}
+
 // Connection token issued by the dashboard when creating the tunnel (see
 // TunnelsService#createTunnel) - identifies this connection, not any single
 // route. Which hostnames/ports it serves and where each forwards to is
@@ -43,7 +63,8 @@ function argValue(flag: string): string | undefined {
 const TOKEN = argValue('--token') ?? process.env['TUNNEL_TOKEN'];
 
 if (!TOKEN) {
-  console.error(
+  log(
+    'ERR',
     'A connection token is required: --token xxx, or TUNNEL_TOKEN (get it from the dashboard when creating a tunnel).',
   );
   process.exit(1);
@@ -85,22 +106,22 @@ async function resolveConnectionInfo(token: string): Promise<ConnectionInfo> {
       body: JSON.stringify({ token }),
     });
   } catch {
-    console.error(
-      '[tunnel-client] failed to reach the tunnel service - check network connectivity and try again.',
+    log(
+      'ERR',
+      'failed to reach the tunnel service - check network connectivity and try again.',
     );
     process.exit(1);
   }
   if (!response.ok) {
-    console.error(
-      `[tunnel-client] bootstrap failed: HTTP ${response.status} (check the token is correct and active)`,
+    log(
+      'ERR',
+      `bootstrap failed: HTTP ${response.status} (check the token is correct and active)`,
     );
     process.exit(1);
   }
   const data = (await response.json()) as Partial<ConnectionInfo>;
   if (!data.serverUrl || !data.clientCert || !data.clientKey || !data.caCert) {
-    console.error(
-      '[tunnel-client] bootstrap response was missing required fields',
-    );
+    log('ERR', 'bootstrap response was missing required fields');
     process.exit(1);
   }
   // clientCert/clientKey/caCert arrive as plain PEM text, not base64 - see
@@ -645,6 +666,11 @@ const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 function connect(info: ConnectionInfo) {
   const url = `${info.serverUrl.replace(/\/$/, '')}/register`;
+  // Regenerated per attempt, mirroring cloudflared's own "connection" field
+  // - it identifies this specific socket, not the replica (that's
+  // REPLICA_ID) or the tunnel.
+  const connectionId = crypto.randomUUID();
+  const serverHost = new URL(info.serverUrl).hostname;
   const socket = new WebSocket(url, {
     headers: {
       authorization: `Bearer ${TOKEN}`,
@@ -673,9 +699,10 @@ function connect(info: ConnectionInfo) {
       if (socket.readyState !== WebSocket.OPEN) return;
       socket.ping();
       pongTimer = setTimeout(() => {
-        console.log(
-          '[tunnel-client] no pong from server, terminating stale connection',
-        );
+        log('WRN', 'failed to serve tunnel connection', {
+          error: 'timeout: no recent network activity',
+          connection: connectionId,
+        });
         socket.terminate();
       }, HEARTBEAT_TIMEOUT_MS);
     }, HEARTBEAT_INTERVAL_MS);
@@ -687,7 +714,11 @@ function connect(info: ConnectionInfo) {
   }
 
   socket.on('open', () => {
-    console.log('[tunnel-client] connected');
+    log('INF', 'Registered tunnel connection', {
+      connection: connectionId,
+      ip: serverHost,
+      protocol: 'wss',
+    });
     scheduleHeartbeat();
   });
 
@@ -724,18 +755,23 @@ function connect(info: ConnectionInfo) {
       local.destroy();
     }
     tcpSockets.clear();
-    console.log(
-      `[tunnel-client] disconnected (${code} ${reason.toString()}), reconnecting in 3s...`,
-    );
+    log('WRN', 'Connection terminated', {
+      connection: connectionId,
+      error: `${code} ${reason.toString()}`.trim(),
+    });
+    log('INF', 'Retrying connection in 3s', { connection: connectionId });
     setTimeout(() => connect(info), 3000);
   });
 
   socket.on('error', (err) => {
-    console.error(`[tunnel-client] connection error: ${err.message}`);
+    log('ERR', 'connection error', {
+      connection: connectionId,
+      error: err.message,
+    });
   });
 }
 
 resolveConnectionInfo(TOKEN).then(connect, (err) => {
-  console.error(`[tunnel-client] failed to start: ${(err as Error).message}`);
+  log('ERR', 'failed to start', { error: (err as Error).message });
   process.exit(1);
 });
