@@ -70,7 +70,7 @@ fn client_ip(headers: &HeaderMap, connect_addr: SocketAddr, trust_proxy: bool) -
             }
         }
     }
-    connect_addr.ip()
+    connect_addr.ip().to_canonical()
 }
 async fn handle_request(
     State(state): State<HttpIngressState>,
@@ -414,6 +414,15 @@ mod tests {
         headers.insert("x-forwarded-for", "9.9.9.9".parse().unwrap());
         let addr: SocketAddr = "127.0.0.1:1234".parse().unwrap();
         assert_eq!(client_ip(&headers, addr, false), addr.ip());
+    }
+    #[test]
+    fn client_ip_unwraps_an_ipv4_mapped_ipv6_socket_addr() {
+        let headers = HeaderMap::new();
+        let addr: SocketAddr = "[::ffff:203.0.113.7]:1234".parse().unwrap();
+        assert_eq!(
+            client_ip(&headers, addr, false),
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7))
+        );
     }
     #[test]
     fn client_ip_uses_forwarded_header_when_trusting_proxy() {

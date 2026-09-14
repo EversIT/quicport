@@ -168,7 +168,12 @@ async fn handle_registered_connection(
         hostname: handshake.replica_hostname,
         platform: handshake.replica_platform,
         arch: handshake.replica_arch,
-        origin_ip: remote.ip().to_string(),
+        // The control-plane socket is dual-stack ([::]:port), so an IPv4
+        // client's address arrives as an IPv4-mapped IPv6 address
+        // (::ffff:a.b.c.d) - to_canonical() unwraps that back to plain
+        // IPv4 for display, matching what actually shows up everywhere
+        // else (Fritzbox, curl, etc.).
+        origin_ip: remote.ip().to_canonical().to_string(),
         connected_at: Utc::now().to_rfc3339(),
     };
     let mut http_routes = HashMap::new();
