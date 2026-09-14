@@ -46,6 +46,10 @@ struct PushMetricsPayload<'a> {
     bytes_delta: u64,
     requests_total: u64,
     errors_total: u64,
+    status2xx: u64,
+    status3xx: u64,
+    status4xx: u64,
+    status5xx: u64,
 }
 #[derive(Debug, Deserialize, Default)]
 struct PushMetricsResponse {
@@ -110,6 +114,10 @@ impl BackendClient {
             bytes_delta,
             requests_total: counters.requests_total,
             errors_total: counters.errors_total,
+            status2xx: counters.status_2xx,
+            status3xx: counters.status_3xx,
+            status4xx: counters.status_4xx,
+            status5xx: counters.status_5xx,
         };
         let request = self.with_internal_auth(
             self.http

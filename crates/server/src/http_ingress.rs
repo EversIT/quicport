@@ -140,7 +140,7 @@ async fn handle_request(
             eprintln!(
                 "[tunnel-server-rs] forwarding failed for tunnel {tunnel_id} host {hostname}: {message}"
             );
-            state.metrics.bump_request(&tunnel_id, true);
+            state.metrics.bump_request_status(&tunnel_id, 504);
             state.logs.append(
                 &tunnel_id,
                 LogEntry {
@@ -226,7 +226,7 @@ async fn forward_over_quic(
     };
     state
         .metrics
-        .bump_request(tunnel_id, response_header.status >= 500);
+        .bump_request_status(tunnel_id, response_header.status);
     state.logs.append(
         tunnel_id,
         LogEntry {
