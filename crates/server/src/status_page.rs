@@ -1,22 +1,9 @@
-//! Cloudflare-style status page for the customer-facing proxy path (unknown
-//! host / tunnel-client not connected / origin didn't respond) - ported
-//! verbatim (copy, styling, and the "You -> Eversit Tunnel -> origin"
-//! step diagram) from the old TS `renderStatusPage`/`sendStatusPage` in
-//! `apps/tunnel-server/src/main.ts`. Makes clear to the *visitor* which hop
-//! actually failed, since from their side a plain 502/504 reads as "the
-//! whole site is down" when it's usually just the machine behind the
-//! tunnel, not Eversit's own infrastructure. `steps` mirrors that diagram;
-//! omit it for failures that aren't really an origin/tunnel-client problem
-//! (unknown host - there's no tunnel to diagnose here at all).
-
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-
 pub struct Step {
     pub label: &'static str,
     pub ok: bool,
 }
-
 pub struct StatusPageOptions<'a> {
     pub status: StatusCode,
     pub title: &'a str,
@@ -25,7 +12,6 @@ pub struct StatusPageOptions<'a> {
     pub steps: Option<Vec<Step>>,
     pub detail: Option<&'a str>,
 }
-
 fn escape_html(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -33,7 +19,6 @@ fn escape_html(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
-
 fn render_steps(steps: &[Step]) -> String {
     let mut html = String::from("<div class=\"steps\">");
     for (i, step) in steps.iter().enumerate() {
@@ -54,7 +39,6 @@ fn render_steps(steps: &[Step]) -> String {
     html.push_str("</div>");
     html
 }
-
 fn render_status_page(opts: &StatusPageOptions) -> String {
     let steps_html = opts
         .steps
@@ -65,7 +49,6 @@ fn render_status_page(opts: &StatusPageOptions) -> String {
         .detail
         .map(|detail| format!(r#"<div class="detail">{}</div>"#, escape_html(detail)))
         .unwrap_or_default();
-
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -172,7 +155,6 @@ fn render_status_page(opts: &StatusPageOptions) -> String {
         request_id = escape_html(&opts.request_id),
     )
 }
-
 pub fn send_status_page(opts: StatusPageOptions) -> Response {
     let status = opts.status;
     let body = render_status_page(&opts);
@@ -187,11 +169,9 @@ pub fn send_status_page(opts: StatusPageOptions) -> Response {
     );
     response
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn escapes_html_in_title_description_and_detail() {
         let opts = StatusPageOptions {
@@ -208,7 +188,6 @@ mod tests {
         assert!(html.contains("&lt;b&gt;bold&lt;/b&gt;"));
         assert!(!html.contains("<script>"));
     }
-
     #[test]
     fn renders_steps_with_ok_and_bad_markers() {
         let opts = StatusPageOptions {
@@ -237,7 +216,6 @@ mod tests {
         assert!(html.contains("step bad"));
         assert!(html.contains("line ok"));
     }
-
     #[test]
     fn omits_steps_and_detail_when_absent() {
         let opts = StatusPageOptions {

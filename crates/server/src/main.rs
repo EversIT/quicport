@@ -1,51 +1,39 @@
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use chrono::Utc;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
-use chrono::Utc;
 use tunnel_server::backend_client::ReplicaInfo;
 use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
 use tunnel_server::tcp_ingress::TcpListenerRegistry;
 use tunnel_server::{
     accept_handshake, bind, http_ingress, BackendClient, MetricsStore, TokenValidator,
 };
-
 const METRICS_PUSH_INTERVAL: Duration = Duration::from_secs(30);
-
 fn decode_env_pem(name: &str) -> anyhow::Result<String> {
     let value = std::env::var(name)
         .map_err(|_| anyhow::anyhow!("{name} is required (base64-encoded PEM)"))?;
     let bytes = BASE64.decode(value)?;
     Ok(String::from_utf8(bytes)?)
 }
-
 fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_string())
 }
-
 struct SharedState {
     http_connections: Arc<RoundRobinRegistry<String>>,
     tcp_connections: Arc<RoundRobinRegistry<u16>>,
     tcp_listeners: Arc<TcpListenerRegistry>,
-    /// tunnel id -> every currently-connected replica for that tunnel -
-    /// port of the old `connectionsByTunnel`, used only for metrics
-    /// reporting and billing-suspension force-close, not for picking a
-    /// connection to forward a request to (that's `http_connections`/
-    /// `tcp_connections`).
     connections_by_tunnel: Mutex<HashMap<String, Vec<Arc<ClientConnection>>>>,
     metrics: Arc<MetricsStore>,
     backend: Arc<BackendClient>,
 }
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("no other rustls crypto provider installed yet");
-
     let control_quic_port: u16 = env_or(
         "CONTROL_QUIC_PORT",
         &tunnel_server::DEFAULT_CONTROL_QUIC_PORT.to_string(),
@@ -62,7 +50,6 @@ async fn main() -> anyhow::Result<()> {
     let trust_proxy = env_or("TRUST_PROXY", "false") == "true";
     let rate_limit_per_minute: usize = env_or("RATE_LIMIT_PER_MINUTE", "300").parse()?;
     let public_hostname = std::env::var("PUBLIC_HOSTNAME").unwrap_or_default();
-
     let state = Arc::new(SharedState {
         http_connections: Arc::new(RoundRobinRegistry::new()),
         tcp_connections: Arc::new(RoundRobinRegistry::new()),
@@ -74,9 +61,6 @@ async fn main() -> anyhow::Result<()> {
             internal_secret.clone(),
         )),
     });
-
-    // Public HTTP ingress - plain HTTP, Caddy sits in front terminating
-    // public TLS; entirely unrelated to the QUIC control plane below.
     let ingress_state = http_ingress::HttpIngressState {
         connections: state.http_connections.clone(),
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(rate_limit_per_minute)),
@@ -96,10 +80,6 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     println!("[tunnel-server-rs] public HTTP ingress on [::]:{public_port}");
-
-    // Loopback-only internal listener backing Caddy's on-demand-TLS `ask`
-    // callback (see `internal` module doc comment) - never reachable except
-    // from this same pod's network namespace.
     let internal_state = tunnel_server::internal::InternalState {
         public_hostname,
         backend_url: backend_url.clone(),
@@ -114,9 +94,6 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     println!("[tunnel-server-rs] internal ask-tls listener on 127.0.0.1:{internal_port}");
-
-    // Periodic metrics/logs push loop - same interval as the old
-    // `METRICS_PUSH_INTERVAL_MS`.
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -126,14 +103,11 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
-
     let control_addr: SocketAddr = format!("[::]:{control_quic_port}").parse()?;
     let endpoint = bind(control_addr, &server_cert_pem, &server_key_pem, &ca_pem)?;
     println!("[tunnel-server-rs] control-plane QUIC listener on [::]:{control_quic_port}");
-
     let validator: Arc<dyn TokenValidator> =
         Arc::new(BackendClient::new(backend_url, internal_secret));
-
     while let Some(incoming) = endpoint.accept().await {
         let state = state.clone();
         let validator = validator.clone();
@@ -146,7 +120,6 @@ async fn main() -> anyhow::Result<()> {
                 }
             };
             let remote = connection.remote_address();
-
             match accept_handshake(&connection, validator.as_ref()).await {
                 Ok(Ok((tunnel_id, ack, handshake))) => {
                     handle_registered_connection(
@@ -167,10 +140,8 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
-
     Ok(())
 }
-
 async fn handle_registered_connection(
     state: &Arc<SharedState>,
     connection: quinn::Connection,
@@ -187,7 +158,6 @@ async fn handle_registered_connection(
         origin_ip: remote.ip().to_string(),
         connected_at: Utc::now().to_rfc3339(),
     };
-
     let mut http_routes = HashMap::new();
     let mut tcp_routes = HashMap::new();
     for route in &ack.routes {
@@ -205,7 +175,6 @@ async fn handle_registered_connection(
             _ => {}
         }
     }
-
     let client_connection = Arc::new(ClientConnection {
         connection: connection.clone(),
         tunnel_id: tunnel_id.clone(),
@@ -214,7 +183,6 @@ async fn handle_registered_connection(
         http_routes: http_routes.clone(),
         tcp_routes: tcp_routes.clone(),
     });
-
     for hostname in http_routes.keys() {
         state
             .http_connections
@@ -233,14 +201,11 @@ async fn handle_registered_connection(
         .entry(tunnel_id.clone())
         .or_default()
         .push(client_connection.clone());
-
     println!(
         "[tunnel-server-rs] client connected (tunnel {tunnel_id}) from {remote}: {} route(s)",
         ack.routes.len()
     );
-
     connection.closed().await;
-
     for hostname in http_routes.keys() {
         state.http_connections.remove(hostname, &client_connection);
     }
@@ -258,11 +223,6 @@ async fn handle_registered_connection(
     }
     println!("[tunnel-server-rs] client disconnected (tunnel {tunnel_id})");
 }
-
-/// Ports the periodic `pushMetrics` loop: reports counters/bytes/replica
-/// list for every currently-connected tunnel, and force-closes a tunnel's
-/// connections if the backend reports it billing-suspended (mirrors the
-/// old close-with-code-4003 behavior).
 async fn push_all_metrics(state: &Arc<SharedState>) {
     let tunnels: Vec<(String, Vec<Arc<ClientConnection>>)> = {
         let by_tunnel = state.connections_by_tunnel.lock().unwrap();
@@ -271,7 +231,6 @@ async fn push_all_metrics(state: &Arc<SharedState>) {
             .map(|(id, connections)| (id.clone(), connections.clone()))
             .collect()
     };
-
     for (tunnel_id, connections) in tunnels {
         let replicas: Vec<ReplicaInfo> = connections.iter().map(|c| c.replica.clone()).collect();
         let (counters, bytes) = state.metrics.drain(&tunnel_id);
@@ -279,7 +238,6 @@ async fn push_all_metrics(state: &Arc<SharedState>) {
             .backend
             .push_metrics(&tunnel_id, &replicas, bytes, counters)
             .await;
-
         if suspended {
             println!(
                 "[tunnel-server-rs] tunnel {tunnel_id} suspended (billing) - dropping {} connection(s)",

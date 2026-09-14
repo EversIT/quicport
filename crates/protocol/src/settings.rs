@@ -1,11 +1,4 @@
 use serde::{Deserialize, Serialize};
-
-/// Per-route "additional application settings", mirrors
-/// `packages/tunnel-protocol/src/lib/tunnel-protocol.ts`'s `TunnelRouteSettings`
-/// field-for-field (same camelCase JSON keys, since this struct is
-/// deserialized straight from the NestJS backend's route config, which is
-/// unaffected by this rewrite). All fields are optional and only meaningful
-/// for HTTP routes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TunnelRouteSettings {
@@ -21,11 +14,9 @@ pub struct TunnelRouteSettings {
     pub keep_alive_connections: Option<u32>,
     pub tcp_keep_alive_interval_ms: Option<u64>,
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn round_trips_with_every_field_none() {
         let settings = TunnelRouteSettings::default();
@@ -33,15 +24,11 @@ mod tests {
         let back: TunnelRouteSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(settings, back);
     }
-
     #[test]
     fn deserializes_from_empty_object() {
-        // The backend may omit a settings object entirely, or send `{}` -
-        // both must produce all-None, not an error.
         let settings: TunnelRouteSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings, TunnelRouteSettings::default());
     }
-
     #[test]
     fn deserializes_partial_object() {
         let settings: TunnelRouteSettings =

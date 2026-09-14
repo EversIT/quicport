@@ -1,25 +1,9 @@
-//! Ports `checkHostnameExists`/the `/internal/ask-tls` handler from
-//! `apps/tunnel-server/src/main.ts`: backs Caddy's on-demand-TLS `ask`
-//! callback (see the Helm chart's Caddyfile, `on_demand_tls { ask
-//! http://127.0.0.1:{INTERNAL_PORT}/internal/ask-tls }`) - without this
-//! listener, Caddy's ask request fails outright and it refuses to issue or
-//! serve a certificate for *any* hostname, `PUBLIC_HOSTNAME` included
-//! (confirmed live: this was missing entirely, and broke TLS for the whole
-//! tunnel-server, not just customer routes).
-//!
-//! Bound to `127.0.0.1` only, same as the old implementation - never meant
-//! to be reachable except from Caddy's sidecar container sharing this
-//! pod's network namespace, so it can't be used from the internet to
-//! enumerate configured hostnames or spam the backend with lookups.
-
-use std::sync::Arc;
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::Router;
 use serde::Deserialize;
-
+use std::sync::Arc;
 #[derive(Clone)]
 pub struct InternalState {
     pub public_hostname: String,
@@ -27,24 +11,20 @@ pub struct InternalState {
     pub internal_secret: Option<String>,
     pub http_client: reqwest::Client,
 }
-
 pub fn router(state: InternalState) -> Router {
     Router::new()
         .route("/internal/ask-tls", get(ask_tls))
         .with_state(Arc::new(state))
 }
-
 #[derive(Deserialize)]
 struct AskTlsQuery {
     domain: Option<String>,
 }
-
 #[derive(Deserialize)]
 struct HostnameExistsResponse {
     #[serde(default)]
     exists: bool,
 }
-
 async fn ask_tls(
     State(state): State<Arc<InternalState>>,
     Query(query): Query<AskTlsQuery>,
@@ -52,18 +32,15 @@ async fn ask_tls(
     let Some(domain) = query.domain.filter(|d| !d.is_empty()) else {
         return StatusCode::NOT_FOUND;
     };
-
     if domain == state.public_hostname {
         return StatusCode::OK;
     }
-
     if hostname_exists(&state, &domain).await {
         StatusCode::OK
     } else {
         StatusCode::NOT_FOUND
     }
 }
-
 async fn hostname_exists(state: &InternalState, hostname: &str) -> bool {
     let mut request = state.http_client.get(format!(
         "{}/api/v1/tunnels/routes/hostname-exists",
@@ -73,7 +50,6 @@ async fn hostname_exists(state: &InternalState, hostname: &str) -> bool {
     if let Some(secret) = &state.internal_secret {
         request = request.header("x-tunnel-internal-secret", secret);
     }
-
     let Ok(response) = request.send().await else {
         return false;
     };
@@ -86,12 +62,10 @@ async fn hostname_exists(state: &InternalState, hostname: &str) -> bool {
         .map(|body| body.exists)
         .unwrap_or(false)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::http::StatusCode as HttpStatusCode;
-
     fn test_state(backend_url: String) -> InternalState {
         InternalState {
             public_hostname: "tunnel.eversit.de".to_string(),
@@ -100,11 +74,8 @@ mod tests {
             http_client: reqwest::Client::new(),
         }
     }
-
     #[tokio::test]
     async fn public_hostname_is_always_permitted_without_calling_the_backend() {
-        // Backend URL deliberately unreachable - if this hit the network at
-        // all, the test would hang/fail instead of returning immediately.
         let state = test_state("http://127.0.0.1:1".to_string());
         let status = ask_tls(
             State(Arc::new(state)),
@@ -115,14 +86,12 @@ mod tests {
         .await;
         assert_eq!(status, HttpStatusCode::OK);
     }
-
     #[tokio::test]
     async fn missing_domain_is_rejected() {
         let state = test_state("http://127.0.0.1:1".to_string());
         let status = ask_tls(State(Arc::new(state)), Query(AskTlsQuery { domain: None })).await;
         assert_eq!(status, HttpStatusCode::NOT_FOUND);
     }
-
     #[tokio::test]
     async fn customer_hostname_is_checked_against_the_backend() {
         let backend_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -137,16 +106,14 @@ mod tests {
                         .get("hostname")
                         .map(|h| h == "customer.example.com")
                         .unwrap_or(false);
-                    axum::Json(serde_json::json!({ "exists": exists }))
+                    axum::Json(serde_json::json!({ "exists" : exists }))
                 },
             ),
         );
         tokio::spawn(async move {
             axum::serve(backend_listener, backend_router).await.unwrap();
         });
-
         let state = test_state(format!("http://127.0.0.1:{backend_port}"));
-
         let ok_status = ask_tls(
             State(Arc::new(InternalState {
                 public_hostname: state.public_hostname.clone(),
@@ -160,7 +127,6 @@ mod tests {
         )
         .await;
         assert_eq!(ok_status, HttpStatusCode::OK);
-
         let missing_status = ask_tls(
             State(Arc::new(state)),
             Query(AskTlsQuery {
