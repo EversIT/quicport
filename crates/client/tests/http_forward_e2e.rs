@@ -237,6 +237,174 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
     server_task.abort();
 }
 
+/// An origin that never finishes its response - a chunked-transfer-encoded
+/// "live stream" (internet radio, SSE, ...) that sends one chunk then just
+/// keeps the connection open indefinitely. Proves the actual bug this test
+/// guards against: with the old fully-buffer-then-forward implementation,
+/// both tunnel-client and tunnel-server would wait for the origin to finish
+/// before relaying a single byte - which, for a genuinely unbounded stream,
+/// is forever. The caller here must see the first chunk quickly, not once
+/// the (never-arriving) end of the response.
+async fn spawn_never_ending_stream_origin() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = match listener.accept().await {
+                Ok(pair) => pair,
+                Err(_) => return,
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let headers = "HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\ntransfer-encoding: chunked\r\n\r\n";
+                let _ = socket.write_all(headers.as_bytes()).await;
+                let _ = socket.write_all(b"6\r\nfoobar\r\n").await;
+                // Never sends the terminating "0\r\n\r\n" chunk, and never
+                // closes the socket - exactly what a live audio stream does.
+                std::future::pending::<()>().await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_never_ending_response_streams_its_first_bytes_immediately() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let pki = generate_test_pki();
+
+    let origin_port = spawn_never_ending_stream_origin().await;
+
+    let server_addr = "127.0.0.1:0".parse().unwrap();
+    let endpoint = bind(
+        server_addr,
+        &pki.server_cert_pem,
+        &pki.server_key_pem,
+        &pki.ca_pem,
+    )
+    .unwrap();
+    let quic_port = endpoint.local_addr().unwrap().port();
+
+    let validator = FixedTokenValidator {
+        accepted_token: "test-token".to_string(),
+        tunnel_id: "tun_test".to_string(),
+        routes: vec![RouteConfig {
+            protocol: "HTTP".to_string(),
+            hostname: Some("stream.local".to_string()),
+            remote_port: None,
+            local_target: format!("http://127.0.0.1:{origin_port}"),
+            settings: None,
+        }],
+    };
+
+    let connections: Arc<RoundRobinRegistry<String>> = Arc::new(RoundRobinRegistry::new());
+    let http_ingress_connections = connections.clone();
+
+    let server_task = tokio::spawn(async move {
+        let incoming = endpoint.accept().await.unwrap();
+        let connection = incoming.await.unwrap();
+        let (tunnel_id, ack, handshake) = accept_handshake(&connection, &validator)
+            .await
+            .unwrap()
+            .unwrap();
+        let origin_ip = connection.remote_address().ip().to_string();
+
+        let mut http_routes = HashMap::new();
+        for route in &ack.routes {
+            if let Some(hostname) = &route.hostname {
+                http_routes.insert(hostname.clone(), route.clone());
+            }
+        }
+
+        let client_connection = Arc::new(ClientConnection {
+            connection,
+            tunnel_id,
+            key: derive_tunnel_key("test-token"),
+            replica: ServerReplicaInfo {
+                id: handshake.replica_id,
+                hostname: handshake.replica_hostname,
+                platform: handshake.replica_platform,
+                arch: handshake.replica_arch,
+                origin_ip,
+                connected_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+            http_routes,
+            tcp_routes: HashMap::new(),
+        });
+        connections.add("stream.local".to_string(), client_connection);
+
+        std::future::pending::<()>().await;
+    });
+
+    let ingress_port = unused_tcp_port();
+    let ingress_state = http_ingress::HttpIngressState {
+        connections: http_ingress_connections,
+        rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
+        trust_proxy: false,
+        metrics: Arc::new(tunnel_server::MetricsStore::new()),
+        public_hostname: "tunnel.test".to_string(),
+        backend_url: "http://127.0.0.1:1".to_string(),
+        internal_secret: None,
+        http_client: reqwest::Client::new(),
+    };
+    let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        axum::serve(
+            ingress_listener,
+            http_ingress::router(ingress_state)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    let connection = connect_quic(
+        "127.0.0.1",
+        quic_port,
+        &pki.client_cert_pem,
+        &pki.client_key_pem,
+        &pki.ca_pem,
+    )
+    .await
+    .unwrap();
+    let replica = ReplicaInfo {
+        id: "replica-1".to_string(),
+        hostname: "test-host".to_string(),
+        platform: "linux".to_string(),
+        arch: "x64".to_string(),
+    };
+    perform_handshake(&connection, "test-token", &replica)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = derive_tunnel_key("test-token");
+    let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(serve_connection(connection, key, shutdown_rx));
+
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let http_client = reqwest::Client::new();
+    let mut response = http_client
+        .get(format!("http://127.0.0.1:{ingress_port}/live"))
+        .header("host", "stream.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let first_chunk = tokio::time::timeout(std::time::Duration::from_secs(5), response.chunk())
+        .await
+        .expect("first chunk did not arrive within 5s - the response is being buffered instead of streamed")
+        .unwrap()
+        .expect("stream ended with no data at all");
+    assert_eq!(&first_chunk[..], b"foobar");
+
+    server_task.abort();
+}
+
 #[tokio::test]
 async fn http_request_to_an_unreachable_local_target_returns_a_clean_error_response() {
     let _ = rustls::crypto::ring::default_provider().install_default();

@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use quinn::{RecvStream, SendStream};
 use tunnel_protocol_rs::framing::{
     read_sealed_chunk_or_eof, write_sealed_chunk, write_sealed_json_frame,
@@ -123,15 +124,21 @@ pub async fn handle(
     )
     .await?;
 
-    let response_body = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            send.finish().ok();
-            return Ok(());
+    // Streamed chunk-by-chunk as bytes arrive from the origin, not buffered
+    // into one `response.bytes()` call - a long-lived response (an
+    // internet-radio-style continuous audio stream, SSE, chunked
+    // transfer-encoding with no defined end) never completes at all, so
+    // buffering the whole thing first meant the browser never got a single
+    // byte back and the request just hung forever.
+    let mut byte_stream = response.bytes_stream();
+    while let Some(chunk) = byte_stream.next().await {
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(_) => break,
+        };
+        for sub_chunk in chunk.chunks(BODY_CHUNK_BYTES) {
+            write_sealed_chunk(&mut send, &key, sub_chunk).await?;
         }
-    };
-    for chunk in response_body.chunks(BODY_CHUNK_BYTES) {
-        write_sealed_chunk(&mut send, &key, chunk).await?;
     }
     send.finish().ok();
     Ok(())

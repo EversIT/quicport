@@ -19,12 +19,13 @@ rustls-pemfile = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 hostname = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 anyhow = "1"
+futures-util = "0.3"
 
 [dev-dependencies]
 rcgen = "0.13"

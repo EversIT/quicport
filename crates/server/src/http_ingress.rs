@@ -25,6 +25,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::Router;
+use futures_util::stream;
 use tunnel_protocol_rs::framing::{
     read_sealed_chunk_or_eof, read_sealed_json_frame, write_sealed_chunk, write_sealed_json_frame,
 };
@@ -176,20 +177,14 @@ async fn handle_request(
 
     let tunnel_id = connection.tunnel_id.clone();
     let request_bytes = body.len() as u64;
-    match forward_over_quic(&connection, &header, &body).await {
-        Ok((status, response_headers, response_body)) => {
-            state.metrics.bump_request(&tunnel_id, status >= 500);
-            state
-                .metrics
-                .bump_bytes(&tunnel_id, request_bytes + response_body.len() as u64);
-            build_response(status, response_headers, response_body)
-        }
+    state.metrics.bump_bytes(&tunnel_id, request_bytes);
+    match forward_over_quic(&state, &tunnel_id, &connection, &header, &body).await {
+        Ok(response) => response,
         Err(message) => {
             eprintln!(
                 "[tunnel-server-rs] forwarding failed for tunnel {tunnel_id} host {hostname}: {message}"
             );
             state.metrics.bump_request(&tunnel_id, true);
-            state.metrics.bump_bytes(&tunnel_id, request_bytes);
             origin_not_responding_response(&message)
         }
     }
@@ -245,11 +240,22 @@ async fn proxy_bootstrap(state: &HttpIngressState, req: Request) -> Response {
     build_response(status, headers, body)
 }
 
+// Streams the response body chunk-by-chunk as it arrives from the tunnel
+// client instead of buffering it into one Vec<u8> first - a long-lived
+// response (an internet-radio-style continuous audio stream, SSE, chunked
+// transfer-encoding with no defined end) never completes at all, so
+// buffering the whole thing meant Caddy (and the browser) never got a
+// single byte back and the request just hung forever. The status/headers
+// are known as soon as the response frame arrives, so the axum Response
+// (and its metrics/request-counted status) is built then; only the body
+// itself streams in afterward.
 async fn forward_over_quic(
+    state: &HttpIngressState,
+    tunnel_id: &str,
     connection: &ClientConnection,
     header: &RequestHeader,
     body: &Bytes,
-) -> Result<(u16, BTreeMap<String, String>, Vec<u8>), String> {
+) -> Result<Response, String> {
     let (mut send, mut recv) = connection
         .connection
         .open_bi()
@@ -278,45 +284,76 @@ async fn forward_over_quic(
         ResponseOrError::Error(error) => return Err(error.message),
     };
 
-    let mut response_body = Vec::new();
-    let mut total = 0usize;
-    while let Some(chunk) = read_sealed_chunk_or_eof(&mut recv, &connection.key)
-        .await
-        .map_err(|err| err.to_string())?
-    {
-        total += chunk.len();
-        if total as u64 > MAX_BODY_BYTES {
-            return Err("Local response body too large".to_string());
-        }
-        response_body.extend_from_slice(&chunk);
-    }
+    state
+        .metrics
+        .bump_request(tunnel_id, response_header.status >= 500);
 
-    Ok((
+    let key = connection.key;
+    let metrics = state.metrics.clone();
+    let tunnel_id = tunnel_id.to_string();
+    let body_stream = stream::unfold(Some(recv), move |maybe_recv| {
+        let metrics = metrics.clone();
+        let tunnel_id = tunnel_id.clone();
+        async move {
+            let mut recv = maybe_recv?;
+            match read_sealed_chunk_or_eof(&mut recv, &key).await {
+                Ok(Some(chunk)) => {
+                    metrics.bump_bytes(&tunnel_id, chunk.len() as u64);
+                    Some((Ok::<Bytes, std::io::Error>(Bytes::from(chunk)), Some(recv)))
+                }
+                Ok(None) => None,
+                Err(err) => Some((Err(std::io::Error::other(err.to_string())), None)),
+            }
+        }
+    });
+
+    Ok(build_streaming_response(
         response_header.status,
         response_header.headers,
-        response_body,
+        body_stream,
     ))
+}
+
+fn is_hop_by_hop_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "connection" | "transfer-encoding" | "content-length" | "keep-alive"
+    )
+}
+
+fn build_streaming_response<S>(
+    status: u16,
+    headers: BTreeMap<String, String>,
+    stream: S,
+) -> Response
+where
+    S: futures_util::TryStream + Send + 'static,
+    S::Ok: Into<Bytes>,
+    S::Error: Into<axum::BoxError>,
+{
+    let mut builder =
+        Response::builder().status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY));
+    for (key, value) in headers {
+        if is_hop_by_hop_header(&key) {
+            continue;
+        }
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(key.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            builder = builder.header(name, value);
+        }
+    }
+    builder
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| bad_gateway_response("failed to build response"))
 }
 
 fn build_response(status: u16, headers: BTreeMap<String, String>, body: Vec<u8>) -> Response {
     let mut builder =
         Response::builder().status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY));
     for (key, value) in headers {
-        // Hop-by-hop headers (RFC 9110 §7.6.1) describe the origin's own
-        // connection to the tunnel-client, not this one to Caddy - relaying
-        // them verbatim previously corrupted the response entirely for any
-        // origin that used chunked transfer-encoding: the body here is
-        // already fully decoded into plain bytes (reqwest did that on the
-        // client side), so a forwarded `Transfer-Encoding: chunked` header
-        // told Caddy to parse a chunk-framed body that was never actually
-        // chunk-encoded, and a forwarded `Content-Length` could equally
-        // disagree with the real (rebuilt) body length - both desync
-        // Caddy's HTTP/1.1 parser, which it reports back as a bare `EOF`.
-        let lower = key.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "connection" | "transfer-encoding" | "content-length" | "keep-alive"
-        ) {
+        if is_hop_by_hop_header(&key) {
             continue;
         }
         if let (Ok(name), Ok(value)) = (
