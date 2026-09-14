@@ -169,7 +169,8 @@ async fn tcp_connection_is_forwarded_end_to_end_over_quic() {
         .unwrap()
         .unwrap();
     let key = derive_tunnel_key("test-token");
-    tokio::spawn(serve_connection(connection, key));
+    let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(serve_connection(connection, key, shutdown_rx));
 
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 

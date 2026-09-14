@@ -215,7 +215,8 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
         .unwrap()
         .unwrap();
     let key = derive_tunnel_key("test-token");
-    tokio::spawn(serve_connection(connection, key));
+    let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(serve_connection(connection, key, shutdown_rx));
 
     // Give the client's accept-loop task a moment to actually start
     // listening for streams before the public request arrives.
@@ -351,7 +352,8 @@ async fn http_request_to_an_unreachable_local_target_returns_a_clean_error_respo
         .unwrap()
         .unwrap();
     let key = derive_tunnel_key("test-token");
-    tokio::spawn(serve_connection(connection, key));
+    let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(serve_connection(connection, key, shutdown_rx));
 
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 

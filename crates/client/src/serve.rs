@@ -3,20 +3,40 @@
 //! header frame - the client-side counterpart to the server opening one
 //! QUIC stream per HTTP request or TCP-tunnel connection.
 
+use tokio::sync::watch;
 use tunnel_protocol_rs::framing::read_sealed_json_frame;
 use tunnel_protocol_rs::{StreamOpen, TunnelKey};
 
 use crate::{forward_http, forward_tcp, log, Level};
 
-/// Runs until the connection closes (cleanly or otherwise) - the caller's
-/// reconnect loop takes over once this returns.
-pub async fn serve_connection(connection: quinn::Connection, key: TunnelKey) {
+/// Runs until the connection closes (cleanly or otherwise) or `shutdown`
+/// flips to `true` - the caller's reconnect loop takes over once this
+/// returns. On shutdown, explicitly sends a QUIC CONNECTION_CLOSE frame
+/// instead of just dropping the socket: without it, a stopped client (SIGTERM
+/// from `docker stop`/a pod eviction, or the process just exiting) leaves the
+/// server no signal at all that the client is gone until its own
+/// `max_idle_timeout` (60s) elapses - the tunnel briefly keeps "handling"
+/// requests that go nowhere.
+pub async fn serve_connection(
+    connection: quinn::Connection,
+    key: TunnelKey,
+    mut shutdown: watch::Receiver<bool>,
+) {
     loop {
-        let (send, recv) = match connection.accept_bi().await {
-            Ok(streams) => streams,
-            Err(_) => return,
-        };
-        tokio::spawn(handle_stream(send, recv, key));
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|&stop| stop) => {
+                connection.close(0u32.into(), b"client shutting down");
+                return;
+            }
+            accepted = connection.accept_bi() => {
+                let (send, recv) = match accepted {
+                    Ok(streams) => streams,
+                    Err(_) => return,
+                };
+                tokio::spawn(handle_stream(send, recv, key));
+            }
+        }
     }
 }
 

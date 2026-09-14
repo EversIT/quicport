@@ -1,9 +1,31 @@
 use std::time::Duration;
 
+use tokio::sync::watch;
 use tunnel_client::{
     connect_quic, log, perform_handshake, resolve_connection_info, serve_connection, Level,
     ReplicaInfo,
 };
+
+/// Resolves once a shutdown signal (SIGTERM, or Ctrl+C for interactive use)
+/// arrives - lets the main loop close the QUIC connection cleanly instead of
+/// just letting the process die and leaving the server to notice via its
+/// idle timeout.
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .expect("failed to install SIGTERM handler");
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
 
 /// Reads `--flag value` from argv - lets `docker run eversit/eversitd
 /// --token xxx` work (Docker appends any trailing args to the image's
@@ -51,13 +73,23 @@ async fn main() {
         arch: std::env::consts::ARCH.to_string(),
     };
 
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        wait_for_shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
+
     loop {
+        if *shutdown_rx.borrow() {
+            return;
+        }
+
         // Regenerated per attempt, mirroring cloudflared's own "connection"
         // field - it identifies this specific QUIC connection, not the
         // replica (that's `replica.id`) or the tunnel.
         let connection_id = uuid::Uuid::new_v4().to_string();
 
-        match run_connection(&info, &token, &replica, &connection_id).await {
+        match run_connection(&info, &token, &replica, &connection_id, shutdown_rx.clone()).await {
             Ok(()) => {}
             Err(message) => {
                 log(
@@ -68,12 +100,24 @@ async fn main() {
             }
         }
 
+        if *shutdown_rx.borrow() {
+            log(Level::Inf, "Shutting down", &[]);
+            return;
+        }
+
         log(
             Level::Inf,
             "Retrying connection in 3s",
             &[("connection", &connection_id)],
         );
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut shutdown_wait = shutdown_rx.clone();
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+            _ = shutdown_wait.wait_for(|&stop| stop) => {
+                log(Level::Inf, "Shutting down", &[]);
+                return;
+            }
+        }
     }
 }
 
@@ -82,6 +126,7 @@ async fn run_connection(
     token: &str,
     replica: &ReplicaInfo,
     connection_id: &str,
+    shutdown: watch::Receiver<bool>,
 ) -> Result<(), String> {
     let connection = connect_quic(
         &info.server_host,
@@ -118,6 +163,6 @@ async fn run_connection(
     // `tunnel_protocol_rs::derive_tunnel_key`) - both sides derive it
     // independently, no exchange happens over the wire.
     let key = tunnel_client::derive_tunnel_key(token);
-    serve_connection(connection, key).await;
+    serve_connection(connection, key, shutdown).await;
     Ok(())
 }
