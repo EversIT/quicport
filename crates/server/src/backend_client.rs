@@ -125,7 +125,17 @@ impl BackendClient {
                 .await
                 .map(|body| body.suspended)
                 .unwrap_or(false),
-            _ => false,
+            Ok(response) => {
+                eprintln!(
+                    "[tunnel-server-rs] push_metrics for tunnel {tunnel_id} rejected by backend: {}",
+                    response.status()
+                );
+                false
+            }
+            Err(err) => {
+                eprintln!("[tunnel-server-rs] push_metrics for tunnel {tunnel_id} failed: {err}");
+                false
+            }
         }
     }
     pub async fn push_logs(&self, tunnel_id: &str, entries: &[LogEntry]) {
@@ -138,7 +148,18 @@ impl BackendClient {
                 .post(format!("{}/api/v1/tunnels/internal/logs", self.backend_url))
                 .json(&payload),
         );
-        let _ = request.send().await;
+        match request.send().await {
+            Ok(response) if response.status().is_success() => {}
+            Ok(response) => {
+                eprintln!(
+                    "[tunnel-server-rs] push_logs for tunnel {tunnel_id} rejected by backend: {}",
+                    response.status()
+                );
+            }
+            Err(err) => {
+                eprintln!("[tunnel-server-rs] push_logs for tunnel {tunnel_id} failed: {err}");
+            }
+        }
     }
 }
 #[async_trait]
