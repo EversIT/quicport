@@ -55,8 +55,26 @@ struct PushMetricsResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogEntry {
-    pub timestamp: String,
-    pub message: String,
+    pub time: String,
+    #[serde(rename = "type")]
+    pub entry_type: LogEntryType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogEntryType {
+    Http,
+    TcpOpen,
+    TcpClose,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

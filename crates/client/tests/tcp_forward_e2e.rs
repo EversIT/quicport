@@ -91,7 +91,11 @@ async fn tcp_connection_is_forwarded_end_to_end_over_quic() {
     };
     let tcp_connections: Arc<RoundRobinRegistry<u16>> = Arc::new(RoundRobinRegistry::new());
     let listener_registry = Arc::new(TcpListenerRegistry::new());
-    listener_registry.ensure_listener(public_tcp_port, tcp_connections.clone());
+    listener_registry.ensure_listener(
+        public_tcp_port,
+        tcp_connections.clone(),
+        Arc::new(tunnel_server::LogsStore::new()),
+    );
     let server_task = tokio::spawn(async move {
         let incoming = endpoint.accept().await.unwrap();
         let connection = incoming.await.unwrap();

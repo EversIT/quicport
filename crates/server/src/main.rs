@@ -9,9 +9,10 @@ use tunnel_server::backend_client::ReplicaInfo;
 use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
 use tunnel_server::tcp_ingress::TcpListenerRegistry;
 use tunnel_server::{
-    accept_handshake, bind, http_ingress, BackendClient, MetricsStore, TokenValidator,
+    accept_handshake, bind, http_ingress, BackendClient, LogsStore, MetricsStore, TokenValidator,
 };
 const METRICS_PUSH_INTERVAL: Duration = Duration::from_secs(30);
+const LOGS_PUSH_INTERVAL: Duration = Duration::from_secs(3);
 fn decode_env_pem(name: &str) -> anyhow::Result<String> {
     let value = std::env::var(name)
         .map_err(|_| anyhow::anyhow!("{name} is required (base64-encoded PEM)"))?;
@@ -27,6 +28,7 @@ struct SharedState {
     tcp_listeners: Arc<TcpListenerRegistry>,
     connections_by_tunnel: Mutex<HashMap<String, Vec<Arc<ClientConnection>>>>,
     metrics: Arc<MetricsStore>,
+    logs: Arc<LogsStore>,
     backend: Arc<BackendClient>,
 }
 #[tokio::main]
@@ -56,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
         tcp_listeners: Arc::new(TcpListenerRegistry::new()),
         connections_by_tunnel: Mutex::new(HashMap::new()),
         metrics: Arc::new(MetricsStore::new()),
+        logs: Arc::new(LogsStore::new()),
         backend: Arc::new(BackendClient::new(
             backend_url.clone(),
             internal_secret.clone(),
@@ -66,6 +69,7 @@ async fn main() -> anyhow::Result<()> {
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(rate_limit_per_minute)),
         trust_proxy,
         metrics: state.metrics.clone(),
+        logs: state.logs.clone(),
         public_hostname: public_hostname.clone(),
         backend_url: backend_url.clone(),
         internal_secret: internal_secret.clone(),
@@ -100,6 +104,15 @@ async fn main() -> anyhow::Result<()> {
             loop {
                 tokio::time::sleep(METRICS_PUSH_INTERVAL).await;
                 push_all_metrics(&state).await;
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(LOGS_PUSH_INTERVAL).await;
+                push_all_logs(&state).await;
             }
         });
     }
@@ -190,9 +203,11 @@ async fn handle_registered_connection(
     }
     for &port in tcp_routes.keys() {
         state.tcp_connections.add(port, client_connection.clone());
-        state
-            .tcp_listeners
-            .ensure_listener(port, state.tcp_connections.clone());
+        state.tcp_listeners.ensure_listener(
+            port,
+            state.tcp_connections.clone(),
+            state.logs.clone(),
+        );
     }
     state
         .connections_by_tunnel
@@ -249,5 +264,10 @@ async fn push_all_metrics(state: &Arc<SharedState>) {
                     .close(4003u32.into(), b"account suspended");
             }
         }
+    }
+}
+async fn push_all_logs(state: &Arc<SharedState>) {
+    for (tunnel_id, entries) in state.logs.drain_all() {
+        state.backend.push_logs(&tunnel_id, &entries).await;
     }
 }

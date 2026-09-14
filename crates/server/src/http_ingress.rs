@@ -1,3 +1,5 @@
+use crate::backend_client::{LogEntry, LogEntryType};
+use crate::logs::LogsStore;
 use crate::registry::{ClientConnection, RoundRobinRegistry};
 use crate::status_page::{send_status_page, StatusPageOptions, Step};
 use axum::body::{Body, Bytes};
@@ -47,6 +49,7 @@ pub struct HttpIngressState {
     pub rate_limiter: Arc<RateLimiter>,
     pub trust_proxy: bool,
     pub metrics: Arc<crate::metrics::MetricsStore>,
+    pub logs: Arc<LogsStore>,
     pub public_hostname: String,
     pub backend_url: String,
     pub internal_secret: Option<String>,
@@ -128,13 +131,28 @@ async fn handle_request(
     let tunnel_id = connection.tunnel_id.clone();
     let request_bytes = body.len() as u64;
     state.metrics.bump_bytes(&tunnel_id, request_bytes);
-    match forward_over_quic(&state, &tunnel_id, &connection, &header, &body).await {
+    let started_at = Instant::now();
+    let method = header.method.clone();
+    let path = header.path.clone();
+    match forward_over_quic(&state, &tunnel_id, &connection, &header, &body, started_at).await {
         Ok(response) => response,
         Err(message) => {
             eprintln!(
                 "[tunnel-server-rs] forwarding failed for tunnel {tunnel_id} host {hostname}: {message}"
             );
             state.metrics.bump_request(&tunnel_id, true);
+            state.logs.append(
+                &tunnel_id,
+                LogEntry {
+                    time: chrono::Utc::now().to_rfc3339(),
+                    entry_type: LogEntryType::Http,
+                    method: Some(method),
+                    path: Some(path),
+                    status: Some(504),
+                    remote_port: None,
+                    duration_ms: Some(started_at.elapsed().as_millis() as u64),
+                },
+            );
             origin_not_responding_response(&message)
         }
     }
@@ -179,6 +197,7 @@ async fn forward_over_quic(
     connection: &ClientConnection,
     header: &RequestHeader,
     body: &Bytes,
+    started_at: Instant,
 ) -> Result<Response, String> {
     let (mut send, mut recv) = connection
         .connection
@@ -208,6 +227,18 @@ async fn forward_over_quic(
     state
         .metrics
         .bump_request(tunnel_id, response_header.status >= 500);
+    state.logs.append(
+        tunnel_id,
+        LogEntry {
+            time: chrono::Utc::now().to_rfc3339(),
+            entry_type: LogEntryType::Http,
+            method: Some(header.method.clone()),
+            path: Some(header.path.clone()),
+            status: Some(response_header.status),
+            remote_port: None,
+            duration_ms: Some(started_at.elapsed().as_millis() as u64),
+        },
+    );
     let key = connection.key;
     let metrics = state.metrics.clone();
     let tunnel_id = tunnel_id.to_string();
@@ -420,6 +451,7 @@ mod tests {
             rate_limiter: Arc::new(RateLimiter::new(1000)),
             trust_proxy: false,
             metrics: Arc::new(crate::metrics::MetricsStore::new()),
+            logs: Arc::new(crate::logs::LogsStore::new()),
             public_hostname: "tunnel.test".to_string(),
             backend_url: format!("http://127.0.0.1:{backend_port}"),
             internal_secret: Some("test-secret".to_string()),

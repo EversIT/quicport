@@ -1,6 +1,7 @@
 pub mod backend_client;
 pub mod http_ingress;
 pub mod internal;
+pub mod logs;
 pub mod metrics;
 pub mod quic_listener;
 pub mod registry;
@@ -8,6 +9,7 @@ pub mod status_page;
 pub mod tcp_ingress;
 pub mod tls;
 pub use backend_client::{BackendClient, TokenValidator, ValidateOutcome};
+pub use logs::LogsStore;
 pub use metrics::MetricsStore;
 pub use quic_listener::{accept_handshake, bind, HandshakeAcceptError, ListenerError};
 pub use registry::{ClientConnection, RoundRobinRegistry};
