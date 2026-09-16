@@ -1,39 +1,30 @@
 # Fehlerbehebung
 
-## `TUNNEL_TOKEN is required`
+## `A connection token is required`
 
-Der Client wurde ohne `TUNNEL_TOKEN` gestartet. Setze die Umgebungsvariable
-mit dem Token aus dem [Dashboard](https://eversit.de/dashboard/tunnels)
-(siehe [Schnellstart](/tunnel/quickstart)).
+Der Client wurde ohne Token gestartet. Setze die Umgebungsvariable
+`TUNNEL_TOKEN` oder starte mit `--token dein-token` - Token aus dem
+[Dashboard](https://eversit.de/dashboard/tunnels) (siehe
+[Schnellstart](/tunnel/quickstart)).
 
 ## Verbindung wird sofort mit Code `4003` getrennt
 
 ```
-[tunnel-client] disconnected (4003 Invalid token), reconnecting in 3s...
+2026-01-01T12:00:00Z ERR connection error connection=... error=handshake rejected: Invalid token
 ```
 
-Der Token ist ungültig, wurde gelöscht oder zwischenzeitlich erneuert. Öffne
-den Tunnel im Dashboard und erzeuge über **Token erneuern** einen neuen
-Token - der alte wird dabei ungültig, unabhängig davon, ob er gerade benutzt
-wird.
-
-## Verbindung wird mit Code `4009` getrennt
-
-```
-[tunnel-client] disconnected (4009 Replaced by a new connection), reconnecting in 3s...
-```
-
-Ein zweiter tunnel-client hat sich mit demselben Token verbunden und deine
-Verbindung ersetzt (siehe
-[Eine aktive Verbindung pro Tunnel](/tunnel/client-config#was-der-tunnel-noch-nicht-kann)).
-Prüfe, ob der Client irgendwo doppelt läuft (z. B. einmal manuell im
-Terminal, einmal als systemd-Dienst oder Docker-Container).
+Der Token ist ungültig, wurde gelöscht oder zwischenzeitlich erneuert (oder
+der Account ist gesperrt). Öffne den Tunnel im Dashboard und erzeuge über
+**Token erneuern** einen neuen Token - der alte wird dabei ungültig,
+unabhängig davon, ob er gerade benutzt wird. Der Client versucht danach alle
+3 Sekunden automatisch erneut, sich zu verbinden - du musst ihn nach dem
+Token-Wechsel neu starten.
 
 ## Deine Domain zeigt noch nicht auf den Tunnel
 
-Direkt nach dem Anlegen einer Route kann es ein paar Minuten dauern, bis der
-automatisch gesetzte `CNAME`-Eintrag propagiert ist (abhängig vom DNS-Cache
-deines Providers/Rechners). Prüfen mit:
+Direkt nach dem Anlegen einer HTTP-Route kann es ein paar Minuten dauern,
+bis der automatisch gesetzte `CNAME`-Eintrag propagiert ist (abhängig vom
+DNS-Cache deines Providers/Rechners). Prüfen mit:
 
 ```bash
 dig CNAME test.meine-domain.de
@@ -51,10 +42,10 @@ Client-Verbindung mit einer passenden Route. Prüfe:
 1. Wurde für diese Subdomain überhaupt eine Route angelegt? (Dashboard →
    Tunnel → am richtigen Tunnel nachsehen)
 2. Läuft der tunnel-client, der diese Route trägt, bei dir überhaupt?
-   (`docker logs -f eversit-tunnel` bzw. `journalctl -u eversit-tunnel.service`
+   (`docker logs -f eversitd` bzw. `journalctl -u eversit-tunnel.service`
    ohne Docker)
-3. Zeigt das Log `[tunnel-client] connected`? Falls nicht, siehe die
-   Abschnitte oben.
+3. Zeigt das Log eine Zeile wie `INF Registered tunnel connection
+connection=1822c471 protocol=quic`? Falls nicht, siehe die Abschnitte oben.
 4. Ist dein Rechner/Netzwerk gerade offline oder im Standby?
 
 ## Aufrufe liefern `504 Tunnel client timed out`
@@ -64,10 +55,11 @@ Der tunnel-client konnte die konfigurierte Zieladresse nicht innerhalb von
 **Ziel** der Route und ob der Dienst von dort aus erreichbar ist (siehe auch
 [Zieladresse und Docker-Netzwerke](/tunnel/client-config#zieladresse-und-docker-netzwerke)
 
-- ein falsches Ziel äußert sich meist eher als `ECONNREFUSED`, s.u.; ein
-  Timeout deutet eher auf eine hängende Anfrage im Zieldienst selbst hin).
+- ein falsches Ziel äußert sich meist eher als `Local service unreachable`,
+  s. u.; ein Timeout deutet eher auf eine hängende Anfrage im Zieldienst
+  selbst hin).
 
-## `Local service unreachable: connect ECONNREFUSED`
+## `Local service unreachable: ...`
 
 Das im Dashboard eingetragene **Ziel** der Route zeigt auf eine
 Adresse/einen Port, auf dem aus Sicht des tunnel-client gerade nichts
@@ -80,13 +72,13 @@ lauscht. Prüfe:
   `localhost` auf deinem Host. Siehe
   [Zieladresse und Docker-Netzwerke](/tunnel/client-config#zieladresse-und-docker-netzwerke).
 
-## Große Uploads/Downloads schlagen fehl
+## Große Uploads schlagen fehl
 
-Der Tunnel puffert Anfragen und Antworten aktuell vollständig im Speicher,
-begrenzt auf 10&nbsp;MB je Richtung (siehe
+Eine HTTP-Route puffert die Anfrage (Request-Body) aktuell vollständig im
+Speicher, begrenzt auf 10&nbsp;MB (siehe
 [Was der Tunnel (noch) nicht kann](/tunnel/client-config#was-der-tunnel-noch-nicht-kann)).
-Größere Dateien lassen sich damit aktuell nicht zuverlässig durch den Tunnel
-übertragen.
+Für größere Uploads oder Protokolle, die nicht ins HTTP-Schema passen
+(WebSocket, beliebiges TCP), richte stattdessen eine **TCP-Route** ein.
 
 ## Weiterhin Probleme?
 

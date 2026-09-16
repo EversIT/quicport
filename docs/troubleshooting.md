@@ -1,36 +1,27 @@
 # Troubleshooting
 
-## `TUNNEL_TOKEN is required`
+## `A connection token is required`
 
-The client was started without `TUNNEL_TOKEN`. Set the environment variable
-to the token from the [dashboard](https://eversit.de/dashboard/tunnels)
-(see [Quickstart](/en/tunnel/quickstart)).
+The client was started without a token. Set the `TUNNEL_TOKEN` environment
+variable, or start it with `--token your-token` - token from the
+[dashboard](https://eversit.de/dashboard/tunnels) (see
+[Quickstart](/en/tunnel/quickstart)).
 
 ## Connection is dropped immediately with code `4003`
 
 ```
-[tunnel-client] disconnected (4003 Invalid token), reconnecting in 3s...
+2026-01-01T12:00:00Z ERR connection error connection=... error=handshake rejected: Invalid token
 ```
 
-The token is invalid, was deleted or has been regenerated. Open the tunnel
-in the dashboard and create a new token via **Regenerate token** - the old
-one becomes invalid regardless of whether it's currently in use.
-
-## Connection is dropped with code `4009`
-
-```
-[tunnel-client] disconnected (4009 Replaced by a new connection), reconnecting in 3s...
-```
-
-A second tunnel-client connected with the same token and replaced your
-connection (see
-[One active connection per tunnel](/en/tunnel/client-config#what-the-tunnel-can-t-yet-do)).
-Check whether the client is running twice somewhere (e.g. once manually in a
-terminal, once as a systemd service or Docker container).
+The token is invalid, was deleted or has been regenerated (or the account is
+suspended). Open the tunnel in the dashboard and create a new token via
+**Regenerate token** - the old one becomes invalid regardless of whether
+it's currently in use. The client then keeps retrying every 3 seconds on its
+own, but you still need to restart it after swapping the token.
 
 ## Your domain doesn't point at the tunnel yet
 
-Right after creating a route it can take a few minutes for the
+Right after creating an HTTP route it can take a few minutes for the
 automatically set `CNAME` record to propagate (depending on your
 provider's/machine's DNS cache). Check with:
 
@@ -52,8 +43,8 @@ route for this hostname. Check:
 2. Is the tunnel-client that carries this route actually running?
    (`docker logs -f eversitd`, or `journalctl -u eversit-tunnel.service`
    without Docker)
-3. Does the log show `[tunnel-client] connected`? If not, see the sections
-   above.
+3. Does the log show a line like `INF Registered tunnel connection
+connection=1822c471 protocol=quic`? If not, see the sections above.
 4. Is your machine/network currently offline or asleep?
 
 ## Requests return `504 Tunnel client timed out`
@@ -63,10 +54,10 @@ seconds, or it didn't respond. Check the route's **target** in the
 dashboard and whether the service is reachable from there (see also
 [Target address and Docker networks](/en/tunnel/client-config#target-address-and-docker-networks)
 
-- a wrong target usually shows up as `ECONNREFUSED` (below); a timeout
-  points more to a hanging request in the target service itself).
+- a wrong target usually shows up as `Local service unreachable` (below); a
+  timeout points more to a hanging request in the target service itself).
 
-## `Local service unreachable: connect ECONNREFUSED`
+## `Local service unreachable: ...`
 
 The route's **target** set in the dashboard points at an address/port where,
 from the tunnel-client's perspective, nothing is listening. Check:
@@ -78,12 +69,13 @@ from the tunnel-client's perspective, nothing is listening. Check:
   on your host. See
   [Target address and Docker networks](/en/tunnel/client-config#target-address-and-docker-networks).
 
-## Large uploads/downloads fail
+## Large uploads fail
 
-The tunnel currently buffers requests and responses fully in memory, capped
-at 10&nbsp;MB per direction (see
+An HTTP route currently buffers the request body fully in memory, capped at
+10&nbsp;MB (see
 [What the tunnel can't (yet) do](/en/tunnel/client-config#what-the-tunnel-can-t-yet-do)).
-Larger files can't reliably be transferred through the tunnel right now.
+For larger uploads, or protocols that don't fit HTTP (WebSocket, arbitrary
+TCP), set up a **TCP route** instead.
 
 ## Still having problems?
 

@@ -14,7 +14,9 @@ to connect:
 The tunnel server address is baked into the image - the client fetches it
 (together with a fresh mTLS client certificate) at startup, using the token.
 There is deliberately no `TUNNEL_SERVER_URL` variable any more; older guides
-that use it are outdated.
+that use it are outdated. The connection to the tunnel server runs over
+QUIC, not WebSocket - if you have a firewall/proxy in the path, it needs to
+allow outbound UDP.
 :::
 
 As an argument instead: `docker run ... eversit/eversitd --token your-token`.
@@ -71,21 +73,40 @@ host. Depending on where your target service runs, enter in the dashboard:
 - **Client not running in Docker** (see below): then `localhost` is your
   normal host machine and `http://localhost:3000` works directly.
 
-## Without Docker (Node.js directly)
+## Without Docker (binary directly)
 
-If you can't or don't want to use Docker, the tunnel-client also runs as a
-standalone Node.js program - see
-[Running as a service](/en/tunnel/running-as-a-service) for
-systemd/NSSM/launchd.
+If you can't or don't want to use Docker: `tunnel-client` is a single,
+dependency-free program with no runtime (no Node.js, no `npm install`) -
+see [Running as a service](/en/tunnel/running-as-a-service) for
+systemd/NSSM/launchd/NixOS. There's **no separate download package/release**
+with prebuilt binaries though (no `.exe`, no macOS package) - only the
+Docker images.
 
 ```bash
-TUNNEL_TOKEN=your-token node main.js
+TUNNEL_TOKEN=your-token ./eversitd
+# or: ./eversitd --token your-token
 ```
 
-(`main.js` is the single, dependency-free file at `/app/main.js` in the
-`eversit/eversitd` image - you can extract it with `docker cp` instead of
-running Docker permanently. See
-[Extracting main.js from the Docker image](/en/tunnel/running-as-a-service#extracting-main-js-from-the-docker-image).)
+(`eversitd` here is just the filename the guides below use for the
+extracted binary - pick whatever name you like.)
+
+For **Linux**, you can extract the binary contained in the
+`eversit/eversitd` Docker image instead of running Docker permanently (it
+lives at `/usr/local/bin/app` in the image, built for amd64 and arm64) -
+the source isn't public, so building it yourself isn't an option. See
+[Extracting the binary from the Docker image](/en/tunnel/running-as-a-service#extracting-the-binary-from-the-docker-image).
+The binary is dynamically linked against glibc and needs a reasonably
+recent distribution for that (currently glibc ≥ 2.39, i.e. Ubuntu 24.04 or
+newer) - on older distributions (e.g. Ubuntu 22.04, Debian 12) it fails to
+start with an error like `GLIBC_2.39' not found`; there you're limited to
+Docker.
+On **NixOS** this extracted binary doesn't start at all, even with a
+matching glibc version - see the dedicated section in
+[Running as a service](/en/tunnel/running-as-a-service#nixos).
+
+There's **no prebuilt build for macOS or Windows** - and since the source
+isn't public, you can't build it yourself either. Docker (Docker Desktop)
+is currently the only option there.
 
 ## Behaviour when the connection drops
 
@@ -97,15 +118,14 @@ crashes.
 
 ## What the tunnel can't (yet) do
 
-- **No streaming**: requests and responses are fully buffered in memory, up
-  to 10&nbsp;MB per direction. Larger bodies fail
-  (`413`/`Local response body too large`).
-- **No WebSocket pass-through**: the tunnel uses WebSocket as its transport
-  but doesn't forward WebSocket _upgrades_ from your local service through
-  the tunnel - only plain HTTP requests/responses.
-- **One active connection per tunnel**: if a second tunnel-client connects
-  with the same token, the previous connection is dropped - and with it all
-  of its routes, until the new client is connected.
+- **HTTP routes buffer the request body**: up to 10&nbsp;MB, larger bodies
+  fail (`Request body too large`). The response is streamed, so it isn't
+  bound by that limit.
+- **No WebSocket pass-through on HTTP routes**: an HTTP route doesn't
+  forward WebSocket _upgrades_ from your local service. If you need that,
+  set up a **TCP route** for that port instead (see
+  [Overview](/en/tunnel/overview#http-and-tcp-routes)) - it passes any TCP
+  bytes through 1:1, WebSocket included.
 
 See also [Troubleshooting](/en/tunnel/troubleshooting) for connection
 problems.

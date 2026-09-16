@@ -24,7 +24,8 @@
    docker logs -f eversitd
    ```
 
-   Bei erfolgreicher Verbindung siehst du `[tunnel-client] connected`.
+   Bei erfolgreicher Verbindung siehst du eine Zeile wie
+   `INF Registered tunnel connection connection=1822c471 protocol=quic`.
 
 Der Tunnel läuft jetzt, hat aber noch keine Route - er leitet noch nichts
 weiter. Ein Tunnel ist eine einzelne Verbindung/ein einzelner Container; wie

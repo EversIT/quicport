@@ -14,7 +14,9 @@ Angabe, um sich zu verbinden:
 Die Adresse des Tunnel-Servers ist ins Image eingebaut - der Client holt sie
 sich (zusammen mit einem frischen mTLS-Client-Zertifikat) beim Start selbst
 über den Token. Es gibt bewusst keine `TUNNEL_SERVER_URL`-Variable mehr;
-ältere Anleitungen mit dieser Variable sind veraltet.
+ältere Anleitungen mit dieser Variable sind veraltet. Die Verbindung zum
+Tunnel-Server läuft über QUIC, nicht über WebSocket - falls du eine
+Firewall/einen Proxy dazwischen hast, muss dieser ausgehendes UDP erlauben.
 :::
 
 Alternativ als Argument: `docker run ... eversit/eversitd --token dein-token`.
@@ -73,21 +75,40 @@ im Dashboard ein:
 - **Client läuft nicht in Docker** (siehe unten): dann ist `localhost` ganz
   normal dein Host-Rechner, `http://localhost:3000` funktioniert direkt.
 
-## Ohne Docker (Node.js direkt)
+## Ohne Docker (Binary direkt)
 
-Falls du kein Docker nutzen willst oder kannst, läuft der tunnel-client auch
-als eigenständiges Node.js-Programm - siehe
-[Als Dienst betreiben](/tunnel/running-as-a-service) für systemd/NSSM/launchd.
+Falls du kein Docker nutzen willst oder kannst: `tunnel-client` ist ein
+einzelnes, abhängigkeitsfreies Programm ohne Laufzeitumgebung (kein
+Node.js, kein `npm install`) - siehe
+[Als Dienst betreiben](/tunnel/running-as-a-service) für
+systemd/NSSM/launchd/NixOS. Es gibt dafür aber **kein eigenes
+Downloadpaket/Release** mit fertigen Binaries (keine `.exe`, kein
+macOS-Paket) - nur die Docker-Images.
 
 ```bash
-TUNNEL_TOKEN=dein-token node main.js
+TUNNEL_TOKEN=dein-token ./eversitd
+# oder: ./eversitd --token dein-token
 ```
 
-(`main.js` ist die einzelne, abhängigkeitsfreie Datei, die im
-`eversit/eversitd`-Image unter `/app/main.js` liegt - du kannst sie
-z. B. mit `docker cp` aus dem Image extrahieren, statt Docker im Dauerbetrieb
-zu nutzen. Siehe
-[main.js aus dem Docker-Image extrahieren](/tunnel/running-as-a-service#main-js-aus-dem-docker-image-extrahieren).)
+(`eversitd` ist hier nur der Dateiname, den die Anleitungen unten für das
+extrahierte Binary verwenden - frei wählbar.)
+
+Für **Linux** lässt sich das im `eversit/eversitd`-Docker-Image enthaltene
+Binary extrahieren (liegt dort unter `/usr/local/bin/app`, gebaut für amd64
+und arm64) statt Docker im Dauerbetrieb zu nutzen - der Quellcode ist nicht
+öffentlich, ein eigener Build ist also keine Option. Siehe
+[Binary aus dem Docker-Image extrahieren](/tunnel/running-as-a-service#binary-aus-dem-docker-image-extrahieren).
+Das Binary ist dynamisch gegen glibc gelinkt und braucht dafür eine
+halbwegs aktuelle Distribution (aktuell glibc ≥ 2.39, entsprechend Ubuntu
+24.04 oder neuer) - auf älteren Distributionen (z. B. Ubuntu 22.04, Debian 12) bricht der Start mit einer Fehlermeldung wie `GLIBC_2.39' not found`
+ab; dort bleibt nur Docker.
+Auf **NixOS** startet dieses extrahierte Binary ohne Weiteres gar nicht,
+selbst mit passender glibc-Version - siehe den eigenen Abschnitt in
+[Als Dienst betreiben](/tunnel/running-as-a-service#nixos).
+
+Für **macOS und Windows gibt es aktuell keinen fertigen Build** - und da der
+Quellcode nicht öffentlich ist, kannst du auch nicht selbst bauen. Dort
+bleibt aktuell nur Docker (Docker Desktop).
 
 ## Verhalten bei Verbindungsabbruch
 
@@ -99,14 +120,13 @@ zusätzlich automatisch neu, falls der Prozess selbst abstürzt.
 
 ## Was der Tunnel (noch) nicht kann
 
-- **Kein Streaming**: Anfragen und Antworten werden vollständig im Speicher
-  gepuffert, bis zu 10&nbsp;MB pro Richtung. Größere Bodies führen zu einem
-  Fehler (`413`/`Local response body too large`).
-- **Kein WebSocket-Durchgriff**: Der Tunnel selbst nutzt WebSocket als
-  Transport, reicht aber keine WebSocket-_Upgrades_ deines lokalen Dienstes
-  durch den Tunnel weiter - nur normale HTTP-Anfragen/Antworten.
-- **Eine aktive Verbindung pro Tunnel**: Verbindet sich ein zweiter
-  tunnel-client mit demselben Token, wird die vorherige Verbindung getrennt
-  - und mit ihr alle ihre Routen, bis der neue Client verbunden ist.
+- **HTTP-Routen puffern den Request-Body**: bis zu 10&nbsp;MB, größere
+  Bodies führen zu einem Fehler (`Request body too large`). Die Antwort wird
+  gestreamt, ist also nicht auf diese Grenze beschränkt.
+- **Kein WebSocket-Durchgriff über HTTP-Routen**: eine HTTP-Route reicht
+  keine WebSocket-_Upgrades_ deines lokalen Dienstes durch. Brauchst du das,
+  richte stattdessen eine **TCP-Route** für den betroffenen Port ein (siehe
+  [Überblick](/tunnel/overview#http-und-tcp-routen)) - die reicht beliebige
+  TCP-Bytes 1:1 durch, WebSocket eingeschlossen.
 
 Siehe auch [Fehlerbehebung](/tunnel/troubleshooting) bei Verbindungsproblemen.

@@ -69,26 +69,40 @@ You **don't have to set anything manually in DNS** - the dashboard does it
 for you. The only requirement is that the domain is registered with Eversit
 (register it here or transfer it to us).
 
+## HTTP and TCP routes
+
+Most routes are **HTTP routes**: they hang off a subdomain (automatic
+`CNAME`, see above) and forward to an `http://`/`https://` target. For
+protocols that don't fit HTTP - e.g. WebSocket connections that need to run
+_through_ the tunnel, or any other TCP service (SSH, databases, game
+servers) - there are **TCP routes**: instead of a subdomain you get a
+dedicated public port on the tunnel server, and tunnel-client forwards the
+raw bytes 1:1 to `host:port` on your network. Which route type applies is
+set when you create the route in the dashboard.
+
 ## What you need
 
 1. A tunnel created in the [dashboard](https://eversit.de/dashboard/tunnels)
    with at least one route (see [Quickstart](/en/tunnel/quickstart)) - which
-   requires a domain with Eversit.
-2. Docker (recommended) or Node.js 20+ on the machine the tunnel-client
-   should run on.
+   requires a domain with Eversit (only needed for HTTP routes).
+2. Docker (recommended), or the `eversitd` binary directly (see
+   [Configuring tunnel-client](/en/tunnel/client-config)) - no Node.js, no
+   `npm install`, `eversitd` is a single, dependency-free program.
 3. A locally reachable service to expose for each route (e.g. a web server
    on port 3000).
 
 ## Limits of the current version
 
-- Requests are fully buffered (no streaming) - fine for normal
-  websites/APIs, but not (yet) suitable for very large uploads/downloads
-  (currently over 10&nbsp;MB) or for WebSocket connections _through_ the
-  tunnel.
-- A tunnel only ever runs with one active `tunnel-client` connection at a
-  time - if a second client connects with the same token it replaces the
-  old connection (and all of its routes).
-- The DNS record is set automatically when a route is created, but
+- On HTTP routes, the **request** body is fully buffered, capped at
+  10&nbsp;MB - fine for normal websites/APIs, but not (yet) suitable for
+  very large uploads. The **response**, however, is streamed. For large
+  downloads or protocols that don't fit this shape (WebSocket, arbitrary
+  TCP), use a **TCP route** instead (see above) - it passes bytes through
+  unbuffered in both directions.
+- A tunnel can have several `tunnel-client` instances (replicas) connected
+  at once, e.g. for redundancy - it doesn't have to be just one active
+  connection.
+- The DNS record is set automatically when an HTTP route is created, but
   depending on DNS caching it can take a few minutes to apply everywhere.
 
 Next up: the [Quickstart](/en/tunnel/quickstart).

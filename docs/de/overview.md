@@ -70,28 +70,44 @@ Du musst dafür **nichts manuell in der DNS-Verwaltung einstellen** - das
 übernimmt das Dashboard für dich. Voraussetzung ist nur, dass die Domain bei
 Eversit registriert ist (eigene Domain-Registrierung oder Transfer zu uns).
 
+## HTTP- und TCP-Routen
+
+Die meisten Routen sind **HTTP-Routen**: sie hängen an einer Subdomain
+(automatischer `CNAME`, s. o.) und leiten an ein `http://`/`https://`-Ziel
+weiter. Für Protokolle, die sich nicht über HTTP abbilden lassen - z. B.
+WebSocket-Verbindungen, die _durch_ den Tunnel laufen sollen, oder beliebige
+andere TCP-Dienste (SSH, Datenbanken, Game-Server) - gibt es **TCP-Routen**:
+statt einer Subdomain bekommst du dafür einen dedizierten öffentlichen Port
+auf dem Tunnel-Server, den tunnel-client leitet die rohen Bytes 1:1 an
+`host:port` in deinem Netzwerk weiter. Welcher Routentyp gilt, stellst du
+beim Anlegen der Route im Dashboard ein.
+
 ## Was du brauchst
 
 1. Einen Tunnel im [Dashboard](https://eversit.de/dashboard/tunnels)
    angelegt und mindestens eine Route zugewiesen (siehe
    [Schnellstart](/tunnel/quickstart)) - dafür brauchst du eine Domain bei
-   Eversit.
-2. Docker (empfohlen) oder Node.js 20+ auf dem Rechner, auf dem der
-   tunnel-client laufen soll.
+   Eversit (nur für HTTP-Routen nötig).
+2. Docker (empfohlen), oder den `eversitd`-Binary direkt (siehe
+   [tunnel-client konfigurieren](/tunnel/client-config)) - kein Node.js, kein
+   `npm install` nötig, `eversitd` ist ein einzelnes, abhängigkeitsfreies
+   Programm.
 3. Für jede Route einen lokal erreichbaren Dienst, den du veröffentlichen
    willst (z. B. ein Webserver auf Port 3000).
 
 ## Grenzen der aktuellen Version
 
-- Anfragen werden vollständig gepuffert (kein Streaming) - für normale
-  Webseiten/APIs unproblematisch, für sehr große Uploads/Downloads (aktuell
-  über 10&nbsp;MB) oder für WebSocket-Verbindungen _durch_ den Tunnel
-  hindurch (noch) nicht geeignet.
-- Ein Tunnel läuft immer nur mit einer aktiven `tunnel-client`-Verbindung
-  gleichzeitig - verbindet sich ein zweiter Client mit demselben Token,
-  ersetzt er die alte Verbindung (und damit alle ihre Routen).
-- Der DNS-Eintrag wird beim Anlegen einer Route automatisch gesetzt, kann
-  aber je nach DNS-Cache bis zu ein paar Minuten brauchen, bis er überall
-  gilt.
+- Bei HTTP-Routen wird die **Anfrage** (Request-Body) vollständig gepuffert,
+  begrenzt auf 10&nbsp;MB - für normale Webseiten/APIs unproblematisch, für
+  sehr große Uploads (noch) nicht geeignet. Die **Antwort** wird dagegen
+  gestreamt. Für große Downloads oder Protokolle, die nicht in dieses Schema
+  passen (WebSocket, beliebiges TCP), nimm stattdessen eine **TCP-Route**
+  (s. o.) - die reicht Bytes ungepuffert in beide Richtungen durch.
+- Ein Tunnel kann mehrere gleichzeitig verbundene `tunnel-client`-Instanzen
+  (Replikate) haben, z. B. für Redundanz - es muss also nicht immer nur eine
+  Verbindung aktiv sein.
+- Der DNS-Eintrag wird beim Anlegen einer HTTP-Route automatisch gesetzt,
+  kann aber je nach DNS-Cache bis zu ein paar Minuten brauchen, bis er
+  überall gilt.
 
 Weiter geht's mit dem [Schnellstart](/tunnel/quickstart).
