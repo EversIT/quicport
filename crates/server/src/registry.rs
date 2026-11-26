@@ -75,11 +75,10 @@ mod tests {
         let mut ca_params = rcgen::CertificateParams::new(vec![]).unwrap();
         ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+        let ca_issuer = rcgen::Issuer::from_params(&ca_params, &ca_key);
         let server_key = rcgen::KeyPair::generate().unwrap();
         let server_params = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap();
-        let server_cert = server_params
-            .signed_by(&server_key, &ca_cert, &ca_key)
-            .unwrap();
+        let server_cert = server_params.signed_by(&server_key, &ca_issuer).unwrap();
         let server_tls = crate::tls::build_server_tls_config(
             &server_cert.pem(),
             &server_key.serialize_pem(),
@@ -98,9 +97,7 @@ mod tests {
         });
         let client_key = rcgen::KeyPair::generate().unwrap();
         let client_params = rcgen::CertificateParams::new(vec![]).unwrap();
-        let client_cert = client_params
-            .signed_by(&client_key, &ca_cert, &ca_key)
-            .unwrap();
+        let client_cert = client_params.signed_by(&client_key, &ca_issuer).unwrap();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(ca_cert.der().clone()).unwrap();
         let mut client_tls = rustls::ClientConfig::builder()

@@ -51,11 +51,10 @@ mod tests {
         let mut ca_params = rcgen::CertificateParams::new(vec![]).unwrap();
         ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+        let ca_issuer = rcgen::Issuer::from_params(&ca_params, &ca_key);
         let client_key = rcgen::KeyPair::generate().unwrap();
         let client_params = rcgen::CertificateParams::new(vec![]).unwrap();
-        let client_cert = client_params
-            .signed_by(&client_key, &ca_cert, &ca_key)
-            .unwrap();
+        let client_cert = client_params.signed_by(&client_key, &ca_issuer).unwrap();
         (ca_cert.pem(), client_cert.pem(), client_key.serialize_pem())
     }
     #[test]

@@ -67,6 +67,7 @@ mod tests {
     use super::*;
     use axum::http::StatusCode as HttpStatusCode;
     fn test_state(backend_url: String) -> InternalState {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         InternalState {
             public_hostname: "tunnel.eversit.de".to_string(),
             backend_url,

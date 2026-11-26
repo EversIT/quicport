@@ -1,7 +1,6 @@
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hkdf::Hkdf;
-use rand::RngCore;
 use sha2::Sha256;
 const HKDF_SALT: &[u8] = b"eversit-tunnel-e2e-v1";
 const HKDF_INFO: &[u8] = b"tunnel-message-key";
@@ -23,12 +22,12 @@ pub fn derive_tunnel_key(token: &str) -> TunnelKey {
     out
 }
 pub fn seal(key: &TunnelKey, plaintext: &[u8]) -> Vec<u8> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     let mut nonce_bytes = [0u8; NONCE_BYTES];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    rand::fill(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&nonce, plaintext)
         .expect("encryption with a fresh random nonce and valid key cannot fail");
     let mut out = Vec::with_capacity(NONCE_BYTES + ciphertext.len());
     out.extend_from_slice(&nonce_bytes);
@@ -40,9 +39,10 @@ pub fn open(key: &TunnelKey, sealed: &[u8]) -> Result<Vec<u8>, CryptoError> {
         return Err(CryptoError::CiphertextTooShort);
     }
     let (nonce_bytes, ciphertext) = sealed.split_at(NONCE_BYTES);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| CryptoError::CiphertextTooShort)?;
     cipher
-        .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+        .decrypt(&nonce, ciphertext)
         .map_err(|_| CryptoError::OpenFailed)
 }
 #[cfg(test)]

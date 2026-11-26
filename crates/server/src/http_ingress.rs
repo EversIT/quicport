@@ -436,6 +436,7 @@ mod tests {
     }
     #[tokio::test]
     async fn bootstrap_path_is_proxied_to_the_backend_verbatim() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let backend_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let backend_port = backend_listener.local_addr().unwrap().port();
         let backend_router = axum::Router::new().route(
