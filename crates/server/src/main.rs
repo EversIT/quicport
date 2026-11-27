@@ -1,16 +1,18 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
-use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use quicport_server::backend_client::ReplicaInfo;
 use quicport_server::registry::{ClientConnection, RoundRobinRegistry};
 use quicport_server::tcp_ingress::TcpListenerRegistry;
 use quicport_server::{
-    accept_handshake, bind, http_ingress, BackendClient, LogsStore, MetricsStore, TokenValidator,
+    accept_handshake, bind, http_ingress, BackendClient, ControlPlane, FileControlPlane, LogsStore,
+    MetricsStore, TokenValidator,
 };
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+mod cli;
 const METRICS_PUSH_INTERVAL: Duration = Duration::from_secs(30);
 const LOGS_PUSH_INTERVAL: Duration = Duration::from_secs(3);
 fn decode_env_pem(name: &str) -> anyhow::Result<String> {
@@ -29,13 +31,63 @@ struct SharedState {
     connections_by_tunnel: Mutex<HashMap<String, Vec<Arc<ClientConnection>>>>,
     metrics: Arc<MetricsStore>,
     logs: Arc<LogsStore>,
-    backend: Arc<BackendClient>,
+    control: Arc<dyn ControlPlane>,
+}
+/// Where tunnels and tokens come from, plus the TLS material for QUIC.
+struct Setup {
+    control: Arc<dyn ControlPlane>,
+    public_hostname: String,
+    server_cert_pem: String,
+    server_key_pem: String,
+    ca_pem: String,
+}
+fn setup() -> anyhow::Result<Setup> {
+    let config_path = cli::arg_value("--config").or_else(|| std::env::var("QUICPORT_CONFIG").ok());
+    if let Some(path) = config_path {
+        let (plane, tls) = FileControlPlane::load(std::path::Path::new(&path))?;
+        let public_hostname = plane.public_hostname().to_string();
+        println!(
+            "[quicport-server] using config file {path} ({} tunnel(s))",
+            plane.tunnel_count()
+        );
+        return Ok(Setup {
+            control: Arc::new(plane),
+            public_hostname,
+            server_cert_pem: tls.server_cert_pem,
+            server_key_pem: tls.server_key_pem,
+            ca_pem: tls.ca_cert_pem,
+        });
+    }
+    let backend_url = std::env::var("BACKEND_URL").map_err(|_| {
+        anyhow::anyhow!(
+            "no control plane configured: pass --config quicport.toml (or QUICPORT_CONFIG),              or set BACKEND_URL for an HTTP control plane. `quicport-server init` creates a config."
+        )
+    })?;
+    let internal_secret = std::env::var("TUNNEL_INTERNAL_SECRET").ok();
+    println!("[quicport-server] using HTTP control plane {backend_url}");
+    Ok(Setup {
+        control: Arc::new(BackendClient::new(backend_url, internal_secret)),
+        public_hostname: std::env::var("PUBLIC_HOSTNAME").unwrap_or_default(),
+        server_cert_pem: decode_env_pem("TUNNEL_CONTROL_TLS_CERT")?,
+        server_key_pem: decode_env_pem("TUNNEL_CONTROL_TLS_KEY")?,
+        ca_pem: decode_env_pem("TUNNEL_CA_CERT")?,
+    })
 }
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("no other rustls crypto provider installed yet");
+    match std::env::args().nth(1).as_deref() {
+        Some("init") => return cli::init(),
+        Some("token") => return cli::token(),
+        Some("--help") | Some("-h") | Some("help") => {
+            cli::print_help();
+            return Ok(());
+        }
+        _ => {}
+    }
+    let setup = setup()?;
     let control_quic_port: u16 = env_or(
         "CONTROL_QUIC_PORT",
         &quicport_server::DEFAULT_CONTROL_QUIC_PORT.to_string(),
@@ -43,15 +95,9 @@ async fn main() -> anyhow::Result<()> {
     .parse()?;
     let public_port: u16 = env_or("PORT", "8080").parse()?;
     let internal_port: u16 = env_or("INTERNAL_PORT", "8081").parse()?;
-    let server_cert_pem = decode_env_pem("TUNNEL_CONTROL_TLS_CERT")?;
-    let server_key_pem = decode_env_pem("TUNNEL_CONTROL_TLS_KEY")?;
-    let ca_pem = decode_env_pem("TUNNEL_CA_CERT")?;
-    let backend_url =
-        std::env::var("BACKEND_URL").map_err(|_| anyhow::anyhow!("BACKEND_URL is required"))?;
-    let internal_secret = std::env::var("TUNNEL_INTERNAL_SECRET").ok();
     let trust_proxy = env_or("TRUST_PROXY", "false") == "true";
     let rate_limit_per_minute: usize = env_or("RATE_LIMIT_PER_MINUTE", "300").parse()?;
-    let public_hostname = std::env::var("PUBLIC_HOSTNAME").unwrap_or_default();
+    let public_hostname = setup.public_hostname.clone();
     let state = Arc::new(SharedState {
         http_connections: Arc::new(RoundRobinRegistry::new()),
         tcp_connections: Arc::new(RoundRobinRegistry::new()),
@@ -59,10 +105,7 @@ async fn main() -> anyhow::Result<()> {
         connections_by_tunnel: Mutex::new(HashMap::new()),
         metrics: Arc::new(MetricsStore::new()),
         logs: Arc::new(LogsStore::new()),
-        backend: Arc::new(BackendClient::new(
-            backend_url.clone(),
-            internal_secret.clone(),
-        )),
+        control: setup.control.clone(),
     });
     let ingress_state = http_ingress::HttpIngressState {
         connections: state.http_connections.clone(),
@@ -71,33 +114,29 @@ async fn main() -> anyhow::Result<()> {
         metrics: state.metrics.clone(),
         logs: state.logs.clone(),
         public_hostname: public_hostname.clone(),
-        backend_url: backend_url.clone(),
-        internal_secret: internal_secret.clone(),
-        http_client: reqwest::Client::new(),
+        control: setup.control.clone(),
     };
     let ingress_listener = tokio::net::TcpListener::bind(("::", public_port)).await?;
     let ingress_service =
         http_ingress::router(ingress_state).into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move {
         if let Err(err) = axum::serve(ingress_listener, ingress_service).await {
-            eprintln!("[tunnel-server-rs] public HTTP ingress error: {err}");
+            eprintln!("[quicport-server] public HTTP ingress error: {err}");
         }
     });
-    println!("[tunnel-server-rs] public HTTP ingress on [::]:{public_port}");
+    println!("[quicport-server] public HTTP ingress on [::]:{public_port}");
     let internal_state = quicport_server::internal::InternalState {
         public_hostname,
-        backend_url: backend_url.clone(),
-        internal_secret: internal_secret.clone(),
-        http_client: reqwest::Client::new(),
+        control: setup.control.clone(),
     };
     let internal_listener = tokio::net::TcpListener::bind(("127.0.0.1", internal_port)).await?;
     let internal_service = quicport_server::internal::router(internal_state).into_make_service();
     tokio::spawn(async move {
         if let Err(err) = axum::serve(internal_listener, internal_service).await {
-            eprintln!("[tunnel-server-rs] internal ask-tls listener error: {err}");
+            eprintln!("[quicport-server] internal ask-tls listener error: {err}");
         }
     });
-    println!("[tunnel-server-rs] internal ask-tls listener on 127.0.0.1:{internal_port}");
+    println!("[quicport-server] internal ask-tls listener on 127.0.0.1:{internal_port}");
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -117,10 +156,14 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     let control_addr: SocketAddr = format!("[::]:{control_quic_port}").parse()?;
-    let endpoint = bind(control_addr, &server_cert_pem, &server_key_pem, &ca_pem)?;
-    println!("[tunnel-server-rs] control-plane QUIC listener on [::]:{control_quic_port}");
-    let validator: Arc<dyn TokenValidator> =
-        Arc::new(BackendClient::new(backend_url, internal_secret));
+    let endpoint = bind(
+        control_addr,
+        &setup.server_cert_pem,
+        &setup.server_key_pem,
+        &setup.ca_pem,
+    )?;
+    println!("[quicport-server] control-plane QUIC listener on [::]:{control_quic_port}");
+    let validator: Arc<dyn TokenValidator> = setup.control.clone();
     while let Some(incoming) = endpoint.accept().await {
         let state = state.clone();
         let validator = validator.clone();
@@ -128,7 +171,7 @@ async fn main() -> anyhow::Result<()> {
             let connection = match incoming.await {
                 Ok(connection) => connection,
                 Err(err) => {
-                    eprintln!("[tunnel-server-rs] connection setup failed: {err}");
+                    eprintln!("[quicport-server] connection setup failed: {err}");
                     return;
                 }
             };
@@ -142,13 +185,13 @@ async fn main() -> anyhow::Result<()> {
                 }
                 Ok(Err(error)) => {
                     eprintln!(
-                        "[tunnel-server-rs] handshake rejected from {remote}: {}",
+                        "[quicport-server] handshake rejected from {remote}: {}",
                         error.message
                     );
                     connection.close(4003u32.into(), b"invalid token");
                 }
                 Err(err) => {
-                    eprintln!("[tunnel-server-rs] handshake failed from {remote}: {err}");
+                    eprintln!("[quicport-server] handshake failed from {remote}: {err}");
                 }
             }
         });
@@ -222,7 +265,7 @@ async fn handle_registered_connection(
         .or_default()
         .push(client_connection.clone());
     println!(
-        "[tunnel-server-rs] client connected (tunnel {tunnel_id}) from {remote}: {} route(s)",
+        "[quicport-server] client connected (tunnel {tunnel_id}) from {remote}: {} route(s)",
         ack.routes.len()
     );
     connection.closed().await;
@@ -241,7 +284,7 @@ async fn handle_registered_connection(
             }
         }
     }
-    println!("[tunnel-server-rs] client disconnected (tunnel {tunnel_id})");
+    println!("[quicport-server] client disconnected (tunnel {tunnel_id})");
 }
 async fn push_all_metrics(state: &Arc<SharedState>) {
     let tunnels: Vec<(String, Vec<Arc<ClientConnection>>)> = {
@@ -255,12 +298,12 @@ async fn push_all_metrics(state: &Arc<SharedState>) {
         let replicas: Vec<ReplicaInfo> = connections.iter().map(|c| c.replica.clone()).collect();
         let (counters, bytes) = state.metrics.drain(&tunnel_id);
         let suspended = state
-            .backend
+            .control
             .push_metrics(&tunnel_id, &replicas, bytes, counters)
             .await;
         if suspended {
             println!(
-                "[tunnel-server-rs] tunnel {tunnel_id} suspended (billing) - dropping {} connection(s)",
+                "[quicport-server] tunnel {tunnel_id} suspended (billing) - dropping {} connection(s)",
                 connections.len()
             );
             for connection in &connections {
@@ -273,6 +316,6 @@ async fn push_all_metrics(state: &Arc<SharedState>) {
 }
 async fn push_all_logs(state: &Arc<SharedState>) {
     for (tunnel_id, entries) in state.logs.drain_all() {
-        state.backend.push_logs(&tunnel_id, &entries).await;
+        state.control.push_logs(&tunnel_id, &entries).await;
     }
 }

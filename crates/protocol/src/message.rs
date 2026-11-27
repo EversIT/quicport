@@ -143,7 +143,7 @@ mod tests {
         assert_round_trips(HandshakeMessage {
             token: "tok_abc123".to_string(),
             replica_id: "5b3e...".to_string(),
-            replica_hostname: "eversitd-7f8c9".to_string(),
+            replica_hostname: "build-host-7f8c9".to_string(),
             replica_platform: "linux".to_string(),
             replica_arch: "x64".to_string(),
         });

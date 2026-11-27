@@ -1,16 +1,16 @@
 use crate::backend_client::{LogEntry, LogEntryType};
 use crate::logs::LogsStore;
 use crate::registry::RoundRobinRegistry;
+use quicport_protocol::framing::{
+    read_sealed_chunk_or_eof, write_sealed_chunk, write_sealed_json_frame,
+};
+use quicport_protocol::{StreamOpen, TcpOpen, BODY_CHUNK_BYTES};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use quicport_protocol::framing::{
-    read_sealed_chunk_or_eof, write_sealed_chunk, write_sealed_json_frame,
-};
-use quicport_protocol::{StreamOpen, TcpOpen, BODY_CHUNK_BYTES};
 #[derive(Default)]
 pub struct TcpListenerRegistry {
     active_ports: Mutex<HashMap<u16, ()>>,
@@ -37,17 +37,17 @@ impl TcpListenerRegistry {
             let listener = match TcpListener::bind(addr).await {
                 Ok(listener) => listener,
                 Err(err) => {
-                    eprintln!("[tunnel-server-rs] failed to bind TCP tunnel port {port}: {err}");
+                    eprintln!("[quicport-server] failed to bind TCP tunnel port {port}: {err}");
                     registry_self.active_ports.lock().unwrap().remove(&port);
                     return;
                 }
             };
-            println!("[tunnel-server-rs] TCP tunnel listening on [::]:{port}");
+            println!("[quicport-server] TCP tunnel listening on [::]:{port}");
             loop {
                 let (socket, _peer) = match listener.accept().await {
                     Ok(pair) => pair,
                     Err(err) => {
-                        eprintln!("[tunnel-server-rs] TCP accept error on port {port}: {err}");
+                        eprintln!("[quicport-server] TCP accept error on port {port}: {err}");
                         continue;
                     }
                 };
@@ -57,7 +57,7 @@ impl TcpListenerRegistry {
                 let logs = logs.clone();
                 tokio::spawn(async move {
                     if let Err(err) = pipe_tcp_connection(socket, connection, port, logs).await {
-                        eprintln!("[tunnel-server-rs] TCP tunnel stream error: {err}");
+                        eprintln!("[quicport-server] TCP tunnel stream error: {err}");
                     }
                 });
             }

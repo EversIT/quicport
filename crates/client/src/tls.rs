@@ -1,6 +1,6 @@
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
-pub const ALPN: &[u8] = b"eversit-tunnel/1";
+pub const ALPN: &[u8] = b"quicport/1";
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
     #[error("invalid certificate PEM")]

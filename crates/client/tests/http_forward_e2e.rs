@@ -1,8 +1,3 @@
-use std::collections::HashMap;
-use std::net::TcpListener as StdTcpListener;
-use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use quicport_client::{
     connect_quic, derive_tunnel_key, perform_handshake, serve_connection, ReplicaInfo,
 };
@@ -11,6 +6,11 @@ use quicport_server::backend_client::test_support::FixedTokenValidator;
 use quicport_server::backend_client::ReplicaInfo as ServerReplicaInfo;
 use quicport_server::registry::{ClientConnection, RoundRobinRegistry};
 use quicport_server::{accept_handshake, bind, http_ingress};
+use std::collections::HashMap;
+use std::net::TcpListener as StdTcpListener;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 struct TestPki {
     ca_pem: String,
     server_cert_pem: String,
@@ -134,9 +134,10 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
         metrics: Arc::new(quicport_server::MetricsStore::new()),
         logs: Arc::new(quicport_server::LogsStore::new()),
         public_hostname: "tunnel.test".to_string(),
-        backend_url: "http://127.0.0.1:1".to_string(),
-        internal_secret: None,
-        http_client: reqwest::Client::new(),
+        control: Arc::new(quicport_server::BackendClient::new(
+            "http://127.0.0.1:1".to_string(),
+            None,
+        )),
     };
     let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
         .await
@@ -273,9 +274,10 @@ async fn a_never_ending_response_streams_its_first_bytes_immediately() {
         metrics: Arc::new(quicport_server::MetricsStore::new()),
         logs: Arc::new(quicport_server::LogsStore::new()),
         public_hostname: "tunnel.test".to_string(),
-        backend_url: "http://127.0.0.1:1".to_string(),
-        internal_secret: None,
-        http_client: reqwest::Client::new(),
+        control: Arc::new(quicport_server::BackendClient::new(
+            "http://127.0.0.1:1".to_string(),
+            None,
+        )),
     };
     let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
         .await
@@ -400,9 +402,10 @@ async fn http_request_to_an_unreachable_local_target_returns_a_clean_error_respo
         metrics: Arc::new(quicport_server::MetricsStore::new()),
         logs: Arc::new(quicport_server::LogsStore::new()),
         public_hostname: "tunnel.test".to_string(),
-        backend_url: "http://127.0.0.1:1".to_string(),
-        internal_secret: None,
-        http_client: reqwest::Client::new(),
+        control: Arc::new(quicport_server::BackendClient::new(
+            "http://127.0.0.1:1".to_string(),
+            None,
+        )),
     };
     let ingress_listener = TcpListener::bind(("127.0.0.1", ingress_port))
         .await

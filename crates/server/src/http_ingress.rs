@@ -9,16 +9,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::Router;
 use futures_util::stream;
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 use quicport_protocol::framing::{
     read_sealed_chunk_or_eof, read_sealed_json_frame, write_sealed_chunk, write_sealed_json_frame,
 };
 use quicport_protocol::{
     RequestHeader, ResponseOrError, StreamOpen, BODY_CHUNK_BYTES, MAX_BODY_BYTES,
 };
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 pub struct RateLimiter {
@@ -51,9 +51,7 @@ pub struct HttpIngressState {
     pub metrics: Arc<crate::metrics::MetricsStore>,
     pub logs: Arc<LogsStore>,
     pub public_hostname: String,
-    pub backend_url: String,
-    pub internal_secret: Option<String>,
-    pub http_client: reqwest::Client,
+    pub control: Arc<dyn crate::control_plane::ControlPlane>,
 }
 pub fn router(state: HttpIngressState) -> Router {
     Router::new()
@@ -138,7 +136,7 @@ async fn handle_request(
         Ok(response) => response,
         Err(message) => {
             eprintln!(
-                "[tunnel-server-rs] forwarding failed for tunnel {tunnel_id} host {hostname}: {message}"
+                "[quicport-server] forwarding failed for tunnel {tunnel_id} host {hostname}: {message}"
             );
             state.metrics.bump_request_status(&tunnel_id, 504);
             state.logs.append(
@@ -162,34 +160,10 @@ async fn proxy_bootstrap(state: &HttpIngressState, req: Request) -> Response {
         Ok(body) => body,
         Err(_) => return payload_too_large_response(),
     };
-    let mut request = state
-        .http_client
-        .post(format!("{}/api/v1/tunnels/bootstrap", state.backend_url))
-        .header(axum::http::header::CONTENT_TYPE, "application/json")
-        .body(body);
-    if let Some(secret) = &state.internal_secret {
-        request = request.header("x-tunnel-internal-secret", secret);
-    }
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(_) => return bad_gateway_response("failed to reach the tunnel service"),
-    };
-    let status = response.status().as_u16();
+    let reply = state.control.bootstrap(&body).await;
     let mut headers = BTreeMap::new();
-    for (name, value) in response.headers() {
-        let lower = name.as_str().to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "connection" | "transfer-encoding" | "content-length" | "keep-alive"
-        ) {
-            continue;
-        }
-        if let Ok(value_str) = value.to_str() {
-            headers.insert(name.as_str().to_string(), value_str.to_string());
-        }
-    }
-    let body = response.bytes().await.unwrap_or_default().to_vec();
-    build_response(status, headers, body)
+    headers.insert("content-type".to_string(), reply.content_type);
+    build_response(reply.status, headers, reply.body)
 }
 async fn forward_over_quic(
     state: &HttpIngressState,
@@ -321,7 +295,7 @@ fn unknown_hostname_response() -> Response {
     send_status_page(StatusPageOptions {
         status: StatusCode::NOT_FOUND,
         title: "No tunnel configured for this address",
-        description: "This hostname isn't set up as an Eversit Tunnel route. Double-check the domain in your dashboard, or that DNS has finished propagating.",
+        description: "This hostname isn't set up as a quicport route. Check the server's route configuration, or that DNS has finished propagating.",
         request_id: Uuid::new_v4().to_string(),
         steps: None,
         detail: None,
@@ -331,11 +305,11 @@ fn no_connection_response() -> Response {
     send_status_page(StatusPageOptions {
         status: StatusCode::BAD_GATEWAY,
         title: "Tunnel client is not connected",
-        description: "Eversit Tunnel is routing correctly, but no tunnel-client is currently online for this address. The operator needs to start (or reconnect) their tunnel-client.",
+        description: "quicport is routing correctly, but no quicport client is currently online for this address. The operator needs to start (or reconnect) their quicport client.",
         request_id: Uuid::new_v4().to_string(),
         steps: Some(
             vec![
-                Step { label : "You", ok : true }, Step { label : "Eversit Tunnel", ok :
+                Step { label : "You", ok : true }, Step { label : "quicport", ok :
                 true }, Step { label : "Tunnel Client", ok : false },
             ],
         ),
@@ -346,11 +320,11 @@ fn origin_not_responding_response(message: &str) -> Response {
     send_status_page(StatusPageOptions {
         status: StatusCode::GATEWAY_TIMEOUT,
         title: "The server behind this tunnel did not respond",
-        description: "Eversit Tunnel delivered your request to the tunnel-client, but the local server it forwards to didn't answer in time (or refused the connection). This is almost always an issue with that origin server, not with Eversit Tunnel.",
+        description: "quicport delivered your request to the quicport client, but the local server it forwards to didn't answer in time (or refused the connection). This is almost always an issue with that origin server, not with quicport.",
         request_id: Uuid::new_v4().to_string(),
         steps: Some(
             vec![
-                Step { label : "You", ok : true }, Step { label : "Eversit Tunnel", ok :
+                Step { label : "You", ok : true }, Step { label : "quicport", ok :
                 true }, Step { label : "Origin Server", ok : false },
             ],
         ),
@@ -463,9 +437,10 @@ mod tests {
             metrics: Arc::new(crate::metrics::MetricsStore::new()),
             logs: Arc::new(crate::logs::LogsStore::new()),
             public_hostname: "tunnel.test".to_string(),
-            backend_url: format!("http://127.0.0.1:{backend_port}"),
-            internal_secret: Some("test-secret".to_string()),
-            http_client: reqwest::Client::new(),
+            control: Arc::new(crate::BackendClient::new(
+                format!("http://127.0.0.1:{backend_port}"),
+                Some("test-secret".to_string()),
+            )),
         };
         let ingress_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let ingress_port = ingress_listener.local_addr().unwrap().port();

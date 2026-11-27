@@ -1,9 +1,9 @@
-use std::time::Duration;
-use tokio::sync::watch;
 use quicport_client::{
     connect_quic, log, perform_handshake, resolve_connection_info, serve_connection, Level,
     ReplicaInfo,
 };
+use std::time::Duration;
+use tokio::sync::watch;
 async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
     {
@@ -31,17 +31,42 @@ async fn main() {
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("no other rustls crypto provider installed yet");
-    let token = arg_value("--token")
-        .or_else(|| std::env::var("TUNNEL_TOKEN").ok())
+    if std::env::args().any(|arg| arg == "--help" || arg == "-h") {
+        println!(
+            "quicport {}
+
+USAGE:
+    quicport --server https://tunnel.example.com --token <token>
+
+ENVIRONMENT:
+    QUICPORT_SERVER   instead of --server
+    QUICPORT_TOKEN    instead of --token (TUNNEL_TOKEN works too)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
+    let server = arg_value("--server")
+        .or_else(|| std::env::var("QUICPORT_SERVER").ok())
         .unwrap_or_else(|| {
             log(
                 Level::Err,
-                "A connection token is required: --token xxx, or TUNNEL_TOKEN (get it from the dashboard when creating a tunnel).",
+                "The server is required: --server https://tunnel.example.com, or QUICPORT_SERVER.",
                 &[],
             );
             std::process::exit(1);
         });
-    let info = match resolve_connection_info(&token).await {
+    let token = arg_value("--token")
+        .or_else(|| std::env::var("QUICPORT_TOKEN").ok())
+        .or_else(|| std::env::var("TUNNEL_TOKEN").ok())
+        .unwrap_or_else(|| {
+            log(
+                Level::Err,
+                "A connection token is required: --token xxx, or QUICPORT_TOKEN (the server operator creates it with `quicport-server token`).",
+                &[],
+            );
+            std::process::exit(1);
+        });
+    let info = match resolve_connection_info(&server, &token).await {
         Ok(info) => info,
         Err(err) => {
             log(Level::Err, &err.to_string(), &[]);

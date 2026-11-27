@@ -3,6 +3,7 @@ name = "quicport-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 description = "quicport server: public HTTP/TCP ingress and the QUIC control plane"
 
 [lib]
@@ -30,6 +31,11 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 http-body-util = "0.1"
 bytes = "1"
 futures-util = "0.3"
+rcgen = { version = "0.14", features = ["x509-parser"] }
+time = { version = "0.3", features = ["std"] }
+toml = "0.9"
+sha2 = "0.11"
+rand = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 uuid = { version = "1", features = ["v4"] }
 
@@ -42,6 +48,5 @@ uuid = { version = "1", features = ["v4"] }
 test-support = []
 
 [dev-dependencies]
-rcgen = "0.14"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

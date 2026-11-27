@@ -55,7 +55,7 @@ fn render_status_page(opts: &StatusPageOptions) -> String {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} - Eversit Tunnel</title>
+<title>{title} - quicport</title>
 <style>
   :root {{
     color-scheme: light dark;
@@ -139,13 +139,13 @@ fn render_status_page(opts: &StatusPageOptions) -> String {
 </head>
 <body>
   <div class="wrap">
-    <div class="brand">Eversit Tunnel</div>
+    <div class="brand">quicport</div>
     <div class="eyebrow">Error {status}</div>
     <h1>{title}</h1>
     <p class="desc">{description}</p>
     {steps_html}
     {detail_html}
-    <footer>Request ID: {request_id} &middot; <a href="https://eversit.de">eversit.de</a></footer>
+    <footer>Request ID: {request_id} &middot; served by quicport</footer>
   </div>
 </body>
 </html>"#,
@@ -201,7 +201,7 @@ mod tests {
                     ok: true,
                 },
                 Step {
-                    label: "Eversit Tunnel",
+                    label: "quicport",
                     ok: true,
                 },
                 Step {

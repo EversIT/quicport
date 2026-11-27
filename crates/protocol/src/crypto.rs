@@ -2,7 +2,7 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hkdf::Hkdf;
 use sha2::Sha256;
-const HKDF_SALT: &[u8] = b"eversit-tunnel-e2e-v1";
+const HKDF_SALT: &[u8] = b"quicport-e2e-v1";
 const HKDF_INFO: &[u8] = b"tunnel-message-key";
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;

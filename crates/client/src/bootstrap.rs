@@ -1,5 +1,15 @@
 use serde::Deserialize;
-pub const BOOTSTRAP_URL: &str = "https://tunnel.eversit.de/bootstrap";
+/// `https://tunnel.example.com` -> `https://tunnel.example.com/bootstrap`.
+/// A bare hostname gets `https://` in front.
+pub fn bootstrap_url(server: &str) -> String {
+    let server = server.trim().trim_end_matches('/');
+    let with_scheme = if server.contains("://") {
+        server.to_string()
+    } else {
+        format!("https://{server}")
+    };
+    format!("{with_scheme}/bootstrap")
+}
 #[derive(Debug, Clone)]
 pub struct ConnectionInfo {
     pub server_host: String,
@@ -29,10 +39,13 @@ pub enum BootstrapError {
     #[error("bootstrap response had an invalid serverUrl: {0}")]
     InvalidServerUrl(String),
 }
-pub async fn resolve_connection_info(token: &str) -> Result<ConnectionInfo, BootstrapError> {
+pub async fn resolve_connection_info(
+    server: &str,
+    token: &str,
+) -> Result<ConnectionInfo, BootstrapError> {
     let client = reqwest::Client::new();
     let response = client
-        .post(BOOTSTRAP_URL)
+        .post(bootstrap_url(server))
         .json(&serde_json::json!({ "token" : token }))
         .send()
         .await
@@ -75,15 +88,30 @@ mod tests {
     #[test]
     fn extracts_host_from_a_wss_url() {
         assert_eq!(
-            extract_host("wss://tunnel.eversit.de/register"),
-            Some("tunnel.eversit.de".to_string())
+            extract_host("wss://tunnel.example.com/register"),
+            Some("tunnel.example.com".to_string())
+        );
+    }
+    #[test]
+    fn builds_the_bootstrap_url_from_a_server_address() {
+        assert_eq!(
+            bootstrap_url("tunnel.example.com"),
+            "https://tunnel.example.com/bootstrap"
+        );
+        assert_eq!(
+            bootstrap_url("https://tunnel.example.com/"),
+            "https://tunnel.example.com/bootstrap"
+        );
+        assert_eq!(
+            bootstrap_url("http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080/bootstrap"
         );
     }
     #[test]
     fn extracts_host_from_a_url_with_an_explicit_port() {
         assert_eq!(
-            extract_host("wss://tunnel.eversit.de:8443/register"),
-            Some("tunnel.eversit.de".to_string())
+            extract_host("wss://tunnel.example.com:8443/register"),
+            Some("tunnel.example.com".to_string())
         );
     }
     #[test]

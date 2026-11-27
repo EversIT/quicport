@@ -1,7 +1,7 @@
 use crate::metrics::Counters;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use quicport_protocol::RouteConfig;
+use serde::{Deserialize, Serialize};
 pub enum ValidateOutcome {
     Valid {
         tunnel_id: String,
@@ -135,13 +135,13 @@ impl BackendClient {
                 .unwrap_or(false),
             Ok(response) => {
                 eprintln!(
-                    "[tunnel-server-rs] push_metrics for tunnel {tunnel_id} rejected by backend: {}",
+                    "[quicport-server] push_metrics for tunnel {tunnel_id} rejected by backend: {}",
                     response.status()
                 );
                 false
             }
             Err(err) => {
-                eprintln!("[tunnel-server-rs] push_metrics for tunnel {tunnel_id} failed: {err}");
+                eprintln!("[quicport-server] push_metrics for tunnel {tunnel_id} failed: {err}");
                 false
             }
         }
@@ -160,12 +160,12 @@ impl BackendClient {
             Ok(response) if response.status().is_success() => {}
             Ok(response) => {
                 eprintln!(
-                    "[tunnel-server-rs] push_logs for tunnel {tunnel_id} rejected by backend: {}",
+                    "[quicport-server] push_logs for tunnel {tunnel_id} rejected by backend: {}",
                     response.status()
                 );
             }
             Err(err) => {
-                eprintln!("[tunnel-server-rs] push_logs for tunnel {tunnel_id} failed: {err}");
+                eprintln!("[quicport-server] push_logs for tunnel {tunnel_id} failed: {err}");
             }
         }
     }
@@ -194,6 +194,83 @@ impl TokenValidator for BackendClient {
         }
     }
 }
+#[derive(Debug, Deserialize)]
+struct HostnameExistsResponse {
+    #[serde(default)]
+    exists: bool,
+}
+
+#[async_trait]
+impl crate::control_plane::ControlPlane for BackendClient {
+    async fn hostname_exists(&self, hostname: &str) -> bool {
+        let request = self.with_internal_auth(
+            self.http
+                .get(format!(
+                    "{}/api/v1/tunnels/routes/hostname-exists",
+                    self.backend_url
+                ))
+                .query(&[("hostname", hostname)]),
+        );
+        let Ok(response) = request.send().await else {
+            return false;
+        };
+        if !response.status().is_success() {
+            return false;
+        }
+        response
+            .json::<HostnameExistsResponse>()
+            .await
+            .map(|body| body.exists)
+            .unwrap_or(false)
+    }
+
+    /// Passes the request through to the backend unchanged.
+    async fn bootstrap(&self, request_body: &[u8]) -> crate::control_plane::BootstrapReply {
+        let request = self.with_internal_auth(
+            self.http
+                .post(format!("{}/api/v1/tunnels/bootstrap", self.backend_url))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(request_body.to_vec()),
+        );
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(_) => {
+                return crate::control_plane::BootstrapReply::json(
+                    502,
+                    &serde_json::json!({ "error": "failed to reach the control plane" }),
+                )
+            }
+        };
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/json")
+            .to_string();
+        let body = response.bytes().await.unwrap_or_default().to_vec();
+        crate::control_plane::BootstrapReply {
+            status,
+            content_type,
+            body,
+        }
+    }
+
+    async fn push_metrics(
+        &self,
+        tunnel_id: &str,
+        replicas: &[ReplicaInfo],
+        bytes_delta: u64,
+        counters: Counters,
+    ) -> bool {
+        BackendClient::push_metrics(self, tunnel_id, replicas, bytes_delta, counters).await
+    }
+
+    async fn push_logs(&self, tunnel_id: &str, entries: &[LogEntry]) {
+        BackendClient::push_logs(self, tunnel_id, entries).await
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
