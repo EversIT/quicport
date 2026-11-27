@@ -2,10 +2,10 @@ use futures_util::StreamExt;
 use quinn::{RecvStream, SendStream};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use tunnel_protocol_rs::framing::{
+use quicport_protocol::framing::{
     read_sealed_chunk_or_eof, write_sealed_chunk, write_sealed_json_frame,
 };
-use tunnel_protocol_rs::{
+use quicport_protocol::{
     ErrorMessage, RequestHeader, ResponseHeader, ResponseOrError, TunnelKey, BODY_CHUNK_BYTES,
     MAX_BODY_BYTES,
 };

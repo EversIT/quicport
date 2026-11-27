@@ -3,15 +3,15 @@ use std::net::TcpListener as StdTcpListener;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tunnel_client::{
+use quicport_client::{
     connect_quic, derive_tunnel_key, perform_handshake, serve_connection, ReplicaInfo,
 };
-use tunnel_protocol_rs::RouteConfig;
-use tunnel_server::backend_client::test_support::FixedTokenValidator;
-use tunnel_server::backend_client::ReplicaInfo as ServerReplicaInfo;
-use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
-use tunnel_server::tcp_ingress::TcpListenerRegistry;
-use tunnel_server::{accept_handshake, bind};
+use quicport_protocol::RouteConfig;
+use quicport_server::backend_client::test_support::FixedTokenValidator;
+use quicport_server::backend_client::ReplicaInfo as ServerReplicaInfo;
+use quicport_server::registry::{ClientConnection, RoundRobinRegistry};
+use quicport_server::tcp_ingress::TcpListenerRegistry;
+use quicport_server::{accept_handshake, bind};
 struct TestPki {
     ca_pem: String,
     server_cert_pem: String,
@@ -91,7 +91,7 @@ async fn tcp_connection_is_forwarded_end_to_end_over_quic() {
     listener_registry.ensure_listener(
         public_tcp_port,
         tcp_connections.clone(),
-        Arc::new(tunnel_server::LogsStore::new()),
+        Arc::new(quicport_server::LogsStore::new()),
     );
     let server_task = tokio::spawn(async move {
         let incoming = endpoint.accept().await.unwrap();

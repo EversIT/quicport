@@ -1,18 +1,20 @@
 [package]
-name = "tunnel_server"
-version = "0.1.0"
-edition = "2021"
+name = "quicport-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "quicport server: public HTTP/TCP ingress and the QUIC control plane"
 
 [lib]
-name = "tunnel_server"
+name = "quicport_server"
 path = "src/lib.rs"
 
 [[bin]]
-name = "tunnel_server"
+name = "quicport-server"
 path = "src/main.rs"
 
 [dependencies]
-tunnel_protocol_rs = { path = "../../packages/tunnel_protocol_rs" }
+quicport-protocol = { path = "../protocol" }
 quinn = "0.11"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
@@ -33,8 +35,8 @@ uuid = { version = "1", features = ["v4"] }
 
 [features]
 # Exposes backend_client::test_support outside this crate's own test
-# builds - needed so tunnel_client's cross-crate integration test
-# (apps/tunnel-client/tests/handshake_e2e.rs) can use
+# builds - needed so quicport_client's cross-crate integration test
+# (crates/client/tests/handshake_e2e.rs) can use
 # FixedTokenValidator without a real backend. `#[cfg(test)]` alone only
 # applies within this crate's own `cargo test`, not to consumers.
 test-support = []

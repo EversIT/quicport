@@ -12,4 +12,4 @@ pub use handshake::{perform_handshake, HandshakeIoError, ReplicaInfo};
 pub use logging::{log, Level};
 pub use serve::serve_connection;
 pub use tls::TlsError;
-pub use tunnel_protocol_rs::derive_tunnel_key;
+pub use quicport_protocol::derive_tunnel_key;

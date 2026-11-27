@@ -3,14 +3,14 @@ use std::net::TcpListener as StdTcpListener;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tunnel_client::{
+use quicport_client::{
     connect_quic, derive_tunnel_key, perform_handshake, serve_connection, ReplicaInfo,
 };
-use tunnel_protocol_rs::RouteConfig;
-use tunnel_server::backend_client::test_support::FixedTokenValidator;
-use tunnel_server::backend_client::ReplicaInfo as ServerReplicaInfo;
-use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
-use tunnel_server::{accept_handshake, bind, http_ingress};
+use quicport_protocol::RouteConfig;
+use quicport_server::backend_client::test_support::FixedTokenValidator;
+use quicport_server::backend_client::ReplicaInfo as ServerReplicaInfo;
+use quicport_server::registry::{ClientConnection, RoundRobinRegistry};
+use quicport_server::{accept_handshake, bind, http_ingress};
 struct TestPki {
     ca_pem: String,
     server_cert_pem: String,
@@ -131,8 +131,8 @@ async fn http_request_is_forwarded_end_to_end_over_quic() {
         connections: http_ingress_connections,
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
         trust_proxy: false,
-        metrics: Arc::new(tunnel_server::MetricsStore::new()),
-        logs: Arc::new(tunnel_server::LogsStore::new()),
+        metrics: Arc::new(quicport_server::MetricsStore::new()),
+        logs: Arc::new(quicport_server::LogsStore::new()),
         public_hostname: "tunnel.test".to_string(),
         backend_url: "http://127.0.0.1:1".to_string(),
         internal_secret: None,
@@ -270,8 +270,8 @@ async fn a_never_ending_response_streams_its_first_bytes_immediately() {
         connections: http_ingress_connections,
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
         trust_proxy: false,
-        metrics: Arc::new(tunnel_server::MetricsStore::new()),
-        logs: Arc::new(tunnel_server::LogsStore::new()),
+        metrics: Arc::new(quicport_server::MetricsStore::new()),
+        logs: Arc::new(quicport_server::LogsStore::new()),
         public_hostname: "tunnel.test".to_string(),
         backend_url: "http://127.0.0.1:1".to_string(),
         internal_secret: None,
@@ -397,8 +397,8 @@ async fn http_request_to_an_unreachable_local_target_returns_a_clean_error_respo
         connections: http_ingress_connections,
         rate_limiter: Arc::new(http_ingress::RateLimiter::new(1000)),
         trust_proxy: false,
-        metrics: Arc::new(tunnel_server::MetricsStore::new()),
-        logs: Arc::new(tunnel_server::LogsStore::new()),
+        metrics: Arc::new(quicport_server::MetricsStore::new()),
+        logs: Arc::new(quicport_server::LogsStore::new()),
         public_hostname: "tunnel.test".to_string(),
         backend_url: "http://127.0.0.1:1".to_string(),
         internal_secret: None,

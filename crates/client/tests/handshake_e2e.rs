@@ -1,8 +1,8 @@
-use tunnel_client::{
+use quicport_client::{
     connect_quic, derive_tunnel_key, perform_handshake, serve_connection, ReplicaInfo,
 };
-use tunnel_server::backend_client::test_support::FixedTokenValidator;
-use tunnel_server::{accept_handshake, bind};
+use quicport_server::backend_client::test_support::FixedTokenValidator;
+use quicport_server::{accept_handshake, bind};
 struct TestPki {
     ca_pem: String,
     server_cert_pem: String,

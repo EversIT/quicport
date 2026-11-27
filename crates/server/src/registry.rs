@@ -2,7 +2,7 @@ use crate::backend_client::ReplicaInfo;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
-use tunnel_protocol_rs::{RouteConfig, TunnelKey};
+use quicport_protocol::{RouteConfig, TunnelKey};
 pub struct ClientConnection {
     pub connection: quinn::Connection,
     pub tunnel_id: String,

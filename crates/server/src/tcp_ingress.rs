@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tunnel_protocol_rs::framing::{
+use quicport_protocol::framing::{
     read_sealed_chunk_or_eof, write_sealed_chunk, write_sealed_json_frame,
 };
-use tunnel_protocol_rs::{StreamOpen, TcpOpen, BODY_CHUNK_BYTES};
+use quicport_protocol::{StreamOpen, TcpOpen, BODY_CHUNK_BYTES};
 #[derive(Default)]
 pub struct TcpListenerRegistry {
     active_ports: Mutex<HashMap<u16, ()>>,

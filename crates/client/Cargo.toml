@@ -1,18 +1,20 @@
 [package]
-name = "tunnel_client"
-version = "0.1.0"
-edition = "2021"
+name = "quicport-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "quicport client: exposes local services through a quicport server"
 
 [lib]
-name = "tunnel_client"
+name = "quicport_client"
 path = "src/lib.rs"
 
 [[bin]]
-name = "tunnel_client"
+name = "quicport"
 path = "src/main.rs"
 
 [dependencies]
-tunnel_protocol_rs = { path = "../../packages/tunnel_protocol_rs" }
+quicport-protocol = { path = "../protocol" }
 quinn = "0.11"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
@@ -29,7 +31,7 @@ futures-util = "0.3"
 
 [dev-dependencies]
 rcgen = "0.14"
-tunnel_server = { path = "../tunnel-server", features = ["test-support"] }
+quicport-server = { path = "../server", features = ["test-support"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

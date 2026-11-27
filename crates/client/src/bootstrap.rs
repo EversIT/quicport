@@ -90,7 +90,7 @@ mod tests {
     fn default_quic_port_matches_the_server_crate() {
         assert_eq!(
             tunnel_server_addr::DEFAULT_CONTROL_QUIC_PORT,
-            tunnel_server::DEFAULT_CONTROL_QUIC_PORT
+            quicport_server::DEFAULT_CONTROL_QUIC_PORT
         );
     }
 }

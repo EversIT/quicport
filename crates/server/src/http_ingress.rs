@@ -13,10 +13,10 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tunnel_protocol_rs::framing::{
+use quicport_protocol::framing::{
     read_sealed_chunk_or_eof, read_sealed_json_frame, write_sealed_chunk, write_sealed_json_frame,
 };
-use tunnel_protocol_rs::{
+use quicport_protocol::{
     RequestHeader, ResponseOrError, StreamOpen, BODY_CHUNK_BYTES, MAX_BODY_BYTES,
 };
 use uuid::Uuid;

@@ -1,11 +1,11 @@
-use tunnel_protocol_rs::framing::{read_json_frame, write_json_frame};
-use tunnel_protocol_rs::{HandshakeAck, HandshakeError, HandshakeMessage, HandshakeResult};
+use quicport_protocol::framing::{read_json_frame, write_json_frame};
+use quicport_protocol::{HandshakeAck, HandshakeError, HandshakeMessage, HandshakeResult};
 #[derive(Debug, thiserror::Error)]
 pub enum HandshakeIoError {
     #[error(transparent)]
     Connection(#[from] quinn::ConnectionError),
     #[error(transparent)]
-    Framing(#[from] tunnel_protocol_rs::FrameError),
+    Framing(#[from] quicport_protocol::FrameError),
 }
 pub struct ReplicaInfo {
     pub id: String,

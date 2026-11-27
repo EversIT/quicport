@@ -1,6 +1,6 @@
 use std::time::Duration;
 use tokio::sync::watch;
-use tunnel_client::{
+use quicport_client::{
     connect_quic, log, perform_handshake, resolve_connection_info, serve_connection, Level,
     ReplicaInfo,
 };
@@ -95,7 +95,7 @@ async fn main() {
     }
 }
 async fn run_connection(
-    info: &tunnel_client::ConnectionInfo,
+    info: &quicport_client::ConnectionInfo,
     token: &str,
     replica: &ReplicaInfo,
     connection_id: &str,
@@ -130,7 +130,7 @@ async fn run_connection(
             return Err(format!("handshake rejected: {}", error.message));
         }
     }
-    let key = tunnel_client::derive_tunnel_key(token);
+    let key = quicport_client::derive_tunnel_key(token);
     serve_connection(connection, key, shutdown).await;
     Ok(())
 }

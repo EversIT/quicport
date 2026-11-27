@@ -1,7 +1,7 @@
 use crate::{forward_http, forward_tcp, log, Level};
 use tokio::sync::watch;
-use tunnel_protocol_rs::framing::read_sealed_json_frame;
-use tunnel_protocol_rs::{StreamOpen, TunnelKey};
+use quicport_protocol::framing::read_sealed_json_frame;
+use quicport_protocol::{StreamOpen, TunnelKey};
 pub async fn serve_connection(
     connection: quinn::Connection,
     key: TunnelKey,

@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tunnel_server::backend_client::ReplicaInfo;
-use tunnel_server::registry::{ClientConnection, RoundRobinRegistry};
-use tunnel_server::tcp_ingress::TcpListenerRegistry;
-use tunnel_server::{
+use quicport_server::backend_client::ReplicaInfo;
+use quicport_server::registry::{ClientConnection, RoundRobinRegistry};
+use quicport_server::tcp_ingress::TcpListenerRegistry;
+use quicport_server::{
     accept_handshake, bind, http_ingress, BackendClient, LogsStore, MetricsStore, TokenValidator,
 };
 const METRICS_PUSH_INTERVAL: Duration = Duration::from_secs(30);
@@ -38,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
         .expect("no other rustls crypto provider installed yet");
     let control_quic_port: u16 = env_or(
         "CONTROL_QUIC_PORT",
-        &tunnel_server::DEFAULT_CONTROL_QUIC_PORT.to_string(),
+        &quicport_server::DEFAULT_CONTROL_QUIC_PORT.to_string(),
     )
     .parse()?;
     let public_port: u16 = env_or("PORT", "8080").parse()?;
@@ -84,14 +84,14 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     println!("[tunnel-server-rs] public HTTP ingress on [::]:{public_port}");
-    let internal_state = tunnel_server::internal::InternalState {
+    let internal_state = quicport_server::internal::InternalState {
         public_hostname,
         backend_url: backend_url.clone(),
         internal_secret: internal_secret.clone(),
         http_client: reqwest::Client::new(),
     };
     let internal_listener = tokio::net::TcpListener::bind(("127.0.0.1", internal_port)).await?;
-    let internal_service = tunnel_server::internal::router(internal_state).into_make_service();
+    let internal_service = quicport_server::internal::router(internal_state).into_make_service();
     tokio::spawn(async move {
         if let Err(err) = axum::serve(internal_listener, internal_service).await {
             eprintln!("[tunnel-server-rs] internal ask-tls listener error: {err}");
@@ -160,8 +160,8 @@ async fn handle_registered_connection(
     connection: quinn::Connection,
     remote: SocketAddr,
     tunnel_id: String,
-    ack: tunnel_protocol_rs::HandshakeAck,
-    handshake: tunnel_protocol_rs::HandshakeMessage,
+    ack: quicport_protocol::HandshakeAck,
+    handshake: quicport_protocol::HandshakeMessage,
 ) {
     let replica = ReplicaInfo {
         id: handshake.replica_id,
@@ -196,7 +196,7 @@ async fn handle_registered_connection(
     let client_connection = Arc::new(ClientConnection {
         connection: connection.clone(),
         tunnel_id: tunnel_id.clone(),
-        key: tunnel_protocol_rs::derive_tunnel_key(&handshake.token),
+        key: quicport_protocol::derive_tunnel_key(&handshake.token),
         replica,
         http_routes: http_routes.clone(),
         tcp_routes: tcp_routes.clone(),

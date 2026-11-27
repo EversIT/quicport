@@ -5,8 +5,8 @@ use quinn::{Endpoint, ServerConfig, TransportConfig};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tunnel_protocol_rs::framing::{read_json_frame, write_json_frame};
-use tunnel_protocol_rs::{HandshakeAck, HandshakeError, HandshakeMessage, HandshakeResult};
+use quicport_protocol::framing::{read_json_frame, write_json_frame};
+use quicport_protocol::{HandshakeAck, HandshakeError, HandshakeMessage, HandshakeResult};
 const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_CONCURRENT_BIDI_STREAMS: u32 = 1000;
@@ -48,7 +48,7 @@ pub enum HandshakeAcceptError {
     #[error(transparent)]
     Connection(#[from] quinn::ConnectionError),
     #[error(transparent)]
-    Framing(#[from] tunnel_protocol_rs::FrameError),
+    Framing(#[from] quicport_protocol::FrameError),
 }
 pub async fn accept_handshake(
     connection: &quinn::Connection,

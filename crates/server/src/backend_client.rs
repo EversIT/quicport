@@ -1,7 +1,7 @@
 use crate::metrics::Counters;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tunnel_protocol_rs::RouteConfig;
+use quicport_protocol::RouteConfig;
 pub enum ValidateOutcome {
     Valid {
         tunnel_id: String,

@@ -1,7 +1,12 @@
 [package]
-name = "tunnel_protocol_rs"
-version = "0.1.0"
-edition = "2021"
+name = "quicport-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wire protocol shared by the quicport server and client"
+
+[lib]
+name = "quicport_protocol"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
