@@ -1,0 +1,37 @@
+# quicport-server with Caddy in front.
+#
+#   docker compose run --rm quicport init --hostname tunnel.example.com --dir /etc/quicport
+#   docker compose up -d
+#
+# Caddy shares quicport's network namespace (like a Kubernetes sidecar), so
+# it reaches the ingress and the ask-tls endpoint on 127.0.0.1 - neither is
+# exposed to the outside.
+services:
+  quicport:
+    build: ..
+    # image: ghcr.io/<owner>/quicport:latest
+    restart: unless-stopped
+    environment:
+      TRUST_PROXY: 'true'
+    volumes:
+      - ./config:/etc/quicport
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+      - '8444:8444/udp'
+      # TCP routes need their remote_port published as well, e.g.:
+      # - '2222:2222'
+
+  caddy:
+    image: docker.io/library/caddy:2
+    restart: unless-stopped
+    network_mode: service:quicport
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

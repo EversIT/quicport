@@ -1,0 +1,26 @@
+# Caddy terminates TLS for every routed hostname. Certificates are issued on
+# demand, but only for names quicport-server confirms via ask-tls - nobody
+# can make Caddy request certificates for arbitrary domains.
+{
+	# email you@example.com
+	on_demand_tls {
+		ask http://127.0.0.1:8081/internal/ask-tls
+	}
+}
+
+:80 {
+	redir https://{host}{uri} permanent
+}
+
+:443 {
+	tls {
+		on_demand
+	}
+
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	encode gzip zstd
+}

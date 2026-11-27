@@ -1,67 +1,55 @@
 # Quickstart
 
-## 1. Create a tunnel and start the client
+## 1. Server
 
-1. Open [**Dashboard → Tunnels**](https://eversit.de/dashboard/tunnels) and
-   click **Create new tunnel**.
-2. The dashboard immediately shows you:
-   - your **connection token** (shown **once** - copy it before you close
-     the dialog; it isn't lost, you can generate a new one any time via
-     **Regenerate token**),
-   - the matching `docker run` command, pre-filled with the token.
-3. Run the command:
+Requirements: a host with a public IP, Docker with Compose, and DNS records
+for `tunnel.example.com` and the hostnames you want to route.
 
-   ```bash
-   docker run -d --restart unless-stopped \
-     --name eversitd \
-     -e TUNNEL_TOKEN=your-token \
-     eversit/eversitd
-   ```
+```bash
+cd deploy
+mkdir config
+docker compose run --rm quicport init --hostname tunnel.example.com --dir /etc/quicport
+```
 
-4. Check the logs:
+`init` writes `config/quicport.toml`, `ca.pem`, `ca.key`, `server.pem`,
+`server.key`, and prints a client token for the example tunnel - copy it,
+it isn't stored anywhere. The container runs as uid 10001; if `init` can't
+write, run `sudo chown 10001 config` first.
 
-   ```bash
-   docker logs -f eversitd
-   ```
+Edit `config/quicport.toml`: set the example route's `hostname` and
+`local_target` to what you want to expose. Then:
 
-   On a successful connection you'll see a line like `INF Registered
-tunnel connection connection=1822c471 protocol=quic`.
+```bash
+docker compose up -d
+docker compose logs -f quicport
+```
 
-The tunnel is running now but has no route yet - it doesn't forward
-anything. A tunnel is a single connection/container; how many subdomains it
-serves is set in the next step in the dashboard, without restarting the
-client.
+Firewall: allow 80/tcp and 443/tcp (Caddy) and 8444/udp (QUIC), plus the
+`remote_port` of every TCP route (also publish those in
+`docker-compose.yml`).
 
-## 2. Add a route
+## 2. Client
 
-1. On the tunnel, click **Add route**.
-2. Pick one of your domains (only domains registered with Eversit are
-   listed), choose a subdomain (e.g. `test`), and enter the **target at the
-   tunnel-client** - the address it should forward incoming requests for
-   this subdomain to, e.g. `http://localhost:3000`.
-3. The dashboard automatically adds a `CNAME` record in your domain's DNS
-   zone pointing at our tunnel server - you don't have to set anything
-   manually (see
-   [Overview](/en/tunnel/overview#how-your-domain-comes-into-it)).
+On the machine running your service:
 
-::: warning The target depends on _where_ the tunnel-client runs
-If the tunnel-client itself runs in Docker, `localhost` from its point of
-view is the **container**, not your host machine. Use e.g.
-`http://host.docker.internal:3000` as the target if your service runs
-directly on the host. Details and other cases (Linux, Docker Compose,
-service in its own container) are under
-[Configuring the tunnel-client](/en/tunnel/client-config#target-address-and-docker-networks).
-:::
+```bash
+quicport --server https://tunnel.example.com --token qp_...
+```
 
-Repeat this step for every additional subdomain the same tunnel should
-serve - across different domains and with different targets too.
+You should see
 
-## 3. Check that it works
+```
+INF Registered tunnel connection connection=... tunnelId=example protocol=quic
+```
 
-Open `https://test.my-domain.com` (wait a few minutes if the DNS record is
-still propagating) - the request lands at the address you set as the
-target.
+and the route is live. See [client.md](client.md) for Docker and service
+setups.
 
-Full client details are under
-[Configuring the tunnel-client](/en/tunnel/client-config). If something
-goes wrong, [Troubleshooting](/en/tunnel/troubleshooting) helps.
+## 3. More tunnels
+
+```bash
+docker compose run --rm quicport token
+```
+
+Add a `[[tunnel]]` block with the printed `token_sha256` and its routes,
+then `docker compose restart quicport`.

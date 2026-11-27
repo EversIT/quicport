@@ -1,0 +1,39 @@
+# quicport-server configuration. `quicport-server init` writes a file like
+# this one together with fresh certificates; edit it and restart the server
+# to add tunnels or routes.
+
+[server]
+# The name clients bootstrap against (https://<public_hostname>/bootstrap)
+# and dial over QUIC. Needs a DNS record pointing at this server.
+public_hostname = "tunnel.example.com"
+
+# UDP port of the QUIC control plane announced to clients. Must match
+# CONTROL_QUIC_PORT if you change that. Default: 8444.
+# quic_port = 8444
+
+# PEM files, relative to this file. ca.key signs every client certificate -
+# keep it private. server.pem must be valid for public_hostname.
+ca_cert = "ca.pem"
+ca_key = "ca.key"
+server_cert = "server.pem"
+server_key = "server.key"
+
+# One [[tunnel]] per client token. Several clients may use the same token;
+# requests are then spread across them.
+[[tunnel]]
+id = "home"
+# `quicport-server token` prints a new token and this hash. The token itself
+# is never stored on the server.
+token_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# HTTP route: https://app.example.com -> the client's http://127.0.0.1:3000
+[[tunnel.route]]
+protocol = "http"
+hostname = "app.example.com"
+local_target = "http://127.0.0.1:3000"
+
+# TCP route: tunnel.example.com:2222 -> the client's 127.0.0.1:22
+[[tunnel.route]]
+protocol = "tcp"
+remote_port = 2222
+local_target = "127.0.0.1:22"
