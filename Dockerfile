@@ -1,6 +1,6 @@
 # Server and client in one image:
-#   docker run ... ghcr.io/<owner>/quicport                      -> quicport-server
-#   docker run ... --entrypoint quicport ghcr.io/<owner>/quicport --server ... --token ...
+#   docker run ... ghcr.io/eversit/quicport                      -> quicport-server
+#   docker run ... --entrypoint quicport ghcr.io/eversit/quicport --server ... --token ...
 FROM docker.io/library/rust:1-bookworm AS build
 WORKDIR /src
 COPY . .

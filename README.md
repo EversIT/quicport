@@ -27,7 +27,7 @@ You need a server with a public IP and a DNS name for it, e.g.
 (a wildcard `*.example.com` works).
 
 ```bash
-git clone <this repository> && cd quicport/deploy
+git clone https://github.com/EversIT/quicport && cd quicport/deploy
 mkdir config
 docker compose run --rm quicport init --hostname tunnel.example.com --dir /etc/quicport
 docker compose up -d
@@ -54,7 +54,7 @@ quicport --server https://tunnel.example.com --token qp_...
 # or
 docker run -d --restart unless-stopped --network host \
   -e QUICPORT_SERVER=https://tunnel.example.com -e QUICPORT_TOKEN=qp_... \
-  --entrypoint quicport ghcr.io/<owner>/quicport
+  --entrypoint quicport ghcr.io/eversit/quicport
 ```
 
 The client fetches its certificate from the server, connects, and serves

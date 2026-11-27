@@ -27,7 +27,7 @@ client runs in a container, `127.0.0.1` is the container itself:
     app:
       image: my-app:latest
     quicport:
-      image: ghcr.io/<owner>/quicport
+      image: ghcr.io/eversit/quicport
       entrypoint: quicport
       restart: unless-stopped
       environment:

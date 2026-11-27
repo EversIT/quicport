@@ -9,7 +9,7 @@
 services:
   quicport:
     build: ..
-    # image: ghcr.io/<owner>/quicport:latest
+    # image: ghcr.io/eversit/quicport:latest
     restart: unless-stopped
     environment:
       TRUST_PROXY: 'true'
