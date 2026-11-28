@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. **Security problems do not belong here**: use *Security → Report a vulnerability*
+        (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the server with …
+        2. Start the client with …
+        3. Open https://… and see …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `quicport --version` / `quicport-server --version`, the image tag, or `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Server (quicport-server)
+        - Client (quicport)
+        - HTTP routes
+        - TCP routes
+        - Caddy / TLS certificates
+        - Deployment / Docker
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating systems
+      placeholder: Server on Debian 12, client on Windows 11
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and errors
+      description: Server and client log lines around the problem. **Remove tokens, keys and personal data first.**
+      render: text
